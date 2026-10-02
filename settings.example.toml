@@ -209,6 +209,10 @@ temperature = 0.3
 name = "default"
 enabled = true
 hotkey = "<pause>"  # Pause/Break key
+# To trigger this same pipeline with either of two buttons, replace hotkey with:
+# hotkeys = ["<pause>", "<f12>"]
+# Local and remote buttons can also share a pipeline (requires [remote] enabled):
+# hotkeys = ["<pause>", "remote:main"]
 stages = [
     "RecordAudio_default",
     "Transcribe_local",

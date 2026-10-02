@@ -46,7 +46,7 @@ classDiagram
     class PipelineConfig {
         +name: str
         +enabled: bool
-        +hotkey: str
+        +hotkeys: List[str]
         +stages: List[Dict]
     }
 
@@ -292,7 +292,7 @@ Handles the actual execution of pipeline stages. It:
 Data class representing a configured pipeline with:
 - Unique name
 - Enabled/disabled state
-- Associated hotkey
+- Associated hotkeys (each triggers the same pipeline)
 - List of stage configurations
 
 ### Resource Management
