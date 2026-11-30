@@ -128,6 +128,9 @@ device = "cuda"  # Device for inference: "cuda" (GPU) or "cpu"
 # the model's memory (~1-2 GB VRAM for large models) for the process lifetime.
 # Can also be toggled at runtime from the tray menu.
 keep_loaded = false
+# Words and names to favor, e.g. product or project names (sent to Whisper as
+# hotwords in its prompt)
+# vocabulary = ["voiceType", "Kubernetes", "PostgreSQL"]
 
 # Local transcription with NVIDIA Parakeet on the CPU (offline, no GPU needed).
 # "language" is not used: Parakeet v2 and Unified are English-only, and
@@ -332,6 +335,7 @@ stages = [
 #     - keep_loaded: keep the model resident between transcriptions instead of
 #       reloading it each time (default false). Skips per-press load overhead;
 #       trades ~1-2 GB of held VRAM for large models. Toggleable from the tray.
+#     - vocabulary: words/names to favor (passed to faster-whisper as hotwords)
 #   - "parakeet": Uses NVIDIA Parakeet on the CPU (offline); ignores "language"
 #     - model: "parakeet-tdt-0.6b-v2" (English, default),
 #       "parakeet-unified-en-0.6b" (English, NVIDIA Open Model License) or

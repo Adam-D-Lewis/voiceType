@@ -431,6 +431,14 @@ class LocalSTTRuntime(BaseModel):
     device: Literal["cuda", "cpu"] = Field(
         default="cpu", description="Device for inference"
     )
+    vocabulary: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Words and names the model should favor (e.g. product names). "
+            "Passed to faster-whisper as hotwords, which go into Whisper's "
+            "text prompt (about 220 tokens at most)."
+        ),
+    )
     keep_loaded: bool = Field(
         default=False,
         description=(
@@ -742,6 +750,7 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
         segments, info = whisper_model.transcribe(
             filename,
             language=language,
+            hotwords=", ".join(runtime.vocabulary) or None,
         )
 
         # Combine all segments into a single text
