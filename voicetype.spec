@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -38,6 +38,8 @@ hiddenimports = [
 
     # Speech recognition
     'faster_whisper',
+    'onnx_asr',
+    'onnxruntime',
     'litellm',
 
     # Audio libraries
@@ -113,6 +115,9 @@ datas = [
     # VoiceType assets (sounds, icons, etc.)
     (str(project_root / 'voicetype' / 'assets'), 'voicetype/assets'),
 ]
+
+# onnx-asr ships small .onnx preprocessing models (Parakeet's feature extractor)
+datas += collect_data_files('onnx_asr')
 
 # Add bundled Whisper models if they exist
 models_dir = project_root / 'voicetype' / 'models'

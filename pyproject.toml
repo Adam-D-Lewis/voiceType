@@ -85,7 +85,7 @@ ignore = [
 
 [tool.typos]
 default.extend-ignore-re = ["(?Rm)^.*(#|//)\\s*typos: ignore$"]
-default.extend-words = { gir = "gir" }
+default.extend-words = { gir = "gir", datas = "datas" }  # datas: PyInstaller's keyword
 
 [tool.pixi.workspace]
 channels = ["conda-forge", "nvidia"]
@@ -130,6 +130,7 @@ channels = ["conda-forge"]
 [tool.pixi.feature.local.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
 
 # Conda packages common across all platforms
 [tool.pixi.feature.local.dependencies]
@@ -168,6 +169,7 @@ channels = ["conda-forge"]
 [tool.pixi.feature.local-cpu.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
 
 # Conda packages common across all platforms
 [tool.pixi.feature.local-cpu.dependencies]
@@ -191,6 +193,7 @@ channels = ["conda-forge"]
 [tool.pixi.feature.windows-build.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"  # CPU-only for smaller bundle
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
 pyinstaller = "*"     # For creating standalone executables
 
 # Windows-specific build dependencies
@@ -205,6 +208,7 @@ channels = ["conda-forge"]
 [tool.pixi.feature.dev.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
 
 # Conda packages for the dev feature
 [tool.pixi.feature.dev.dependencies]

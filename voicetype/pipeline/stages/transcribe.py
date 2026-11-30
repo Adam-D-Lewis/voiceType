@@ -1,7 +1,7 @@
 """Transcribe audio stage for pipeline execution.
 
 This stage transcribes audio files to text using the configured STT provider
-(local Whisper or LiteLLM API).
+(local Whisper, local Parakeet, or LiteLLM API).
 """
 
 import os
@@ -9,8 +9,10 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Callable, Literal, Optional, Union
 
+import numpy as np
+import soundfile as sf
 from loguru import logger
 from pydantic import BaseModel, Field
 from pydub import AudioSegment
@@ -76,14 +78,33 @@ def _cuda_synchronize():
 # Resident model cache
 # =============================================================================
 #
-# When a runtime is configured with ``keep_loaded=True`` the constructed
-# WhisperModel is stored here, keyed by (model_path, device, compute_type), and
-# reused across pipeline runs instead of being reloaded (and freed) on every
-# hotkey press. This avoids the multi-second reload that occurs when the GPU has
-# idled into a low-power state. Access is guarded by a lock because the model is
-# loaded from a background preload thread.
-_MODEL_CACHE: dict[tuple[str, str, str], object] = {}
+# When a runtime is configured with ``keep_loaded=True`` the constructed model
+# (a WhisperModel or a Parakeet model) is stored here, keyed by a tuple that
+# starts with the engine name, and reused across pipeline runs instead of being
+# reloaded (and freed) on every hotkey press. This avoids the multi-second
+# reload that occurs when the GPU has idled into a low-power state. Access is
+# guarded by a lock because the model is loaded from a background preload
+# thread.
+_MODEL_CACHE: dict[tuple, object] = {}
 _MODEL_CACHE_LOCK = threading.Lock()
+
+
+def _get_or_create_cached(key: tuple, create: Callable[[], object], keep_loaded: bool):
+    """Return ``create()``, reusing a cached resident instance if enabled.
+
+    When ``keep_loaded`` is False the model is constructed fresh on every call.
+    When True, it is constructed once per ``key`` and reused for the lifetime of
+    the process.
+    """
+    if not keep_loaded:
+        return create()
+
+    with _MODEL_CACHE_LOCK:
+        model = _MODEL_CACHE.get(key)
+        if model is None:
+            model = create()
+            _MODEL_CACHE[key] = model
+        return model
 
 
 def _create_whisper_model(
@@ -137,16 +158,124 @@ def _get_or_create_whisper_model(
     (model_path, device, compute_type) and reused for the lifetime of the
     process.
     """
-    if not keep_loaded:
-        return _create_whisper_model(model_path, device, compute_type, models_dir)
+    return _get_or_create_cached(
+        ("whisper", model_path, device, compute_type),
+        lambda: _create_whisper_model(model_path, device, compute_type, models_dir),
+        keep_loaded,
+    )
 
-    key = (model_path, device, compute_type)
-    with _MODEL_CACHE_LOCK:
-        model = _MODEL_CACHE.get(key)
-        if model is None:
-            model = _create_whisper_model(model_path, device, compute_type, models_dir)
-            _MODEL_CACHE[key] = model
-        return model
+
+# =============================================================================
+# Parakeet (NVIDIA Parakeet TDT, run on the CPU through onnx-asr)
+# =============================================================================
+
+# Config name -> (onnx-asr model type, Hugging Face repo with the ONNX export).
+PARAKEET_MODELS = {
+    "parakeet-tdt-0.6b-v3": (
+        "nemo-parakeet-tdt-0.6b-v3",
+        "istupakov/parakeet-tdt-0.6b-v3-onnx",
+    ),
+}
+
+# Sample rates onnx-asr resamples itself; anything else is resampled here first.
+_ONNX_ASR_SAMPLE_RATES = (8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000)
+
+# Parakeet tends to add a stray word ("and", "but") to audio that stops right
+# at the last word. This much appended silence prevents that.
+_PARAKEET_TRAILING_SILENCE_S = 0.5
+
+
+def _default_parakeet_threads() -> int:
+    """About the number of physical cores (half the logical CPUs), capped at 8.
+
+    onnxruntime's own default was 2-3x slower on short clips than 8 threads on
+    a 16-core CPU, and threads beyond the physical cores only contend.
+    """
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
+
+
+def _create_parakeet_model(model: str, num_threads: int, models_dir: str):
+    """Load a Parakeet model on the CPU, downloading it on first use.
+
+    Like ``_create_whisper_model``, the local cache is tried first so a
+    downloaded model loads without contacting the Hugging Face Hub.
+    """
+    import onnx_asr
+    import onnxruntime as rt
+    from huggingface_hub import snapshot_download
+
+    model_type, repo_id = PARAKEET_MODELS[model]
+    sess_options = rt.SessionOptions()
+    sess_options.intra_op_num_threads = num_threads
+
+    def load(local_files_only: bool):
+        path = snapshot_download(
+            repo_id,
+            cache_dir=models_dir,
+            local_files_only=local_files_only,
+            # The repo also has an int8 export, which returned empty text for
+            # some clips in testing. Only the full-precision files are needed.
+            ignore_patterns=["*int8*"],
+        )
+        return onnx_asr.load_model(
+            model_type,
+            path,
+            sess_options=sess_options,
+            providers=["CPUExecutionProvider"],
+        )
+
+    try:
+        return load(local_files_only=True)
+    except FileNotFoundError:
+        # Not downloaded yet, or an earlier download was interrupted.
+        logger.info(
+            f"Parakeet model '{model}' not in local cache; "
+            f"downloading from the HuggingFace Hub (about 2.5 GB)..."
+        )
+        return load(local_files_only=False)
+
+
+def _get_or_create_parakeet_model(
+    model: str, num_threads: int, models_dir: str, keep_loaded: bool
+):
+    """Return a Parakeet model, reusing a cached resident instance if enabled."""
+    return _get_or_create_cached(
+        ("parakeet", model, num_threads),
+        lambda: _create_parakeet_model(model, num_threads, models_dir),
+        keep_loaded,
+    )
+
+
+def _load_audio_for_parakeet(filename: str) -> tuple[np.ndarray, int]:
+    """Read a recording as mono float32 at a rate onnx-asr accepts, plus silence.
+
+    Returns:
+        (samples, sample_rate)
+    """
+    audio, sample_rate = sf.read(filename, dtype="float32", always_2d=True)
+    audio = audio.mean(axis=1)
+
+    if sample_rate not in _ONNX_ASR_SAMPLE_RATES:
+        # High-rate interfaces (88.2/96/176.4/192 kHz) divide evenly into a
+        # supported rate: average-pool down, which also low-pass filters.
+        factor = next(
+            (sample_rate // r for r in (48_000, 44_100) if sample_rate % r == 0),
+            None,
+        )
+        if factor:
+            audio = audio[: len(audio) // factor * factor]
+            audio = audio.reshape(-1, factor).mean(axis=1)
+            sample_rate //= factor
+        else:
+            target = 16_000
+            n = int(round(len(audio) * target / sample_rate))
+            audio = np.interp(
+                np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio
+            ).astype(np.float32)
+            sample_rate = target
+
+    silence = np.zeros(int(_PARAKEET_TRAILING_SILENCE_S * sample_rate), np.float32)
+    return np.concatenate([audio, silence]), sample_rate
 
 
 def clear_resident_models() -> None:
@@ -155,7 +284,7 @@ def clear_resident_models() -> None:
         had_models = bool(_MODEL_CACHE)
         _MODEL_CACHE.clear()
     if had_models:
-        logger.info("Evicted resident Whisper model(s) from cache")
+        logger.info("Evicted resident model(s) from cache")
         import gc
 
         gc.collect()
@@ -231,6 +360,34 @@ class LocalSTTRuntime(BaseModel):
     )
 
 
+class ParakeetSTTRuntime(BaseModel):
+    """Configuration for local Parakeet transcription (CPU, via onnx-asr)."""
+
+    provider: Literal["parakeet"] = "parakeet"
+    model: Literal["parakeet-tdt-0.6b-v3"] = Field(
+        default="parakeet-tdt-0.6b-v3",
+        description=(
+            "Parakeet model: parakeet-tdt-0.6b-v3 (25 European languages, "
+            "detected automatically)"
+        ),
+    )
+    num_threads: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "CPU threads for inference. Default: about the number of physical "
+            "cores, capped at 8."
+        ),
+    )
+    keep_loaded: bool = Field(
+        default=False,
+        description=(
+            "Keep the model resident in memory between transcriptions instead "
+            "of reloading it on every request (about 2.8 GB of RAM)."
+        ),
+    )
+
+
 class LiteLLMSTTRuntime(BaseModel):
     """Configuration for LiteLLM API transcription runtime."""
 
@@ -243,9 +400,12 @@ class LiteLLMSTTRuntime(BaseModel):
 
 # Discriminated union for runtime types
 STTRuntime = Annotated[
-    Union[LocalSTTRuntime, LiteLLMSTTRuntime],
+    Union[LocalSTTRuntime, ParakeetSTTRuntime, LiteLLMSTTRuntime],
     Field(discriminator="provider"),
 ]
+
+# Runtimes that run a model in this process (preloaded, optionally kept loaded).
+_IN_PROCESS_RUNTIMES = (LocalSTTRuntime, ParakeetSTTRuntime)
 
 
 # =============================================================================
@@ -271,7 +431,10 @@ class TranscribeConfig(BaseModel):
     # Shared settings
     language: str = Field(
         default="en",
-        description="Language code for transcription (e.g., en, es, fr)",
+        description=(
+            "Language code for transcription (e.g., en, es, fr). Parakeet "
+            "detects the language itself and ignores this."
+        ),
     )
     audio_format: str = Field(
         default="wav",
@@ -279,7 +442,7 @@ class TranscribeConfig(BaseModel):
     )
     download_root: Optional[str] = Field(
         default=None,
-        description="Directory for model downloads (local provider only)",
+        description="Directory for model downloads (local and parakeet providers)",
     )
 
 
@@ -298,11 +461,12 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
     - Output: Optional[str] (transcribed text or None)
 
     Config parameters:
-    - runtime: Primary STT runtime (LocalSTTRuntime or LiteLLMSTTRuntime)
+    - runtime: Primary STT runtime (LocalSTTRuntime, ParakeetSTTRuntime or
+      LiteLLMSTTRuntime)
     - fallback_runtimes: List of fallback runtimes to try if primary fails
     - language: Language code for transcription
     - audio_format: Audio format for processing
-    - download_root: Directory for model downloads (local provider only)
+    - download_root: Directory for model downloads (local and parakeet providers)
     """
 
     required_resources = set()  # No exclusive resources needed
@@ -310,9 +474,9 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
     def __init__(self, config: dict):
         """Initialize the transcribe stage.
 
-        If the primary runtime is local, starts loading the WhisperModel in a
-        background thread so it can complete during earlier pipeline stages
-        (e.g. while the user is recording audio).
+        If the primary runtime runs a model in-process (Whisper or Parakeet),
+        starts loading it in a background thread so it can complete during
+        earlier pipeline stages (e.g. while the user is recording audio).
 
         Args:
             config: Stage-specific configuration dict
@@ -329,10 +493,10 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
         self._model_ready = threading.Event()
         self._preload_error = None
 
-        if isinstance(self.cfg.runtime, LocalSTTRuntime):
+        if isinstance(self.cfg.runtime, _IN_PROCESS_RUNTIMES):
             self._preload_thread = threading.Thread(
                 target=self._preload_model,
-                name="whisper-preload",
+                name="model-preload",
                 daemon=True,
             )
             self._preload_thread.start()
@@ -340,44 +504,61 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
             self._preload_thread = None
             self._model_ready.set()
 
-    def _preload_model(self):
-        """Load the WhisperModel in a background thread."""
+    def _load_model(self, runtime: Union[LocalSTTRuntime, ParakeetSTTRuntime]):
+        """Load (or fetch the resident copy of) an in-process runtime's model."""
+        models_dir = self.cfg.download_root or str(get_app_data_dir() / "models")
+        keep_loaded = _resolve_keep_loaded(runtime.keep_loaded)
+        desc = self._get_runtime_description(runtime)
+        if keep_loaded:
+            logger.info(f"Loading resident model {desc} (kept between requests)...")
+        else:
+            logger.info(f"Loading model {desc}...")
+
+        if isinstance(runtime, ParakeetSTTRuntime):
+            return _get_or_create_parakeet_model(
+                runtime.model,
+                runtime.num_threads or _default_parakeet_threads(),
+                models_dir,
+                keep_loaded,
+            )
+
+        bundled_path = get_bundled_model_path(runtime.model)
+        model_path = str(bundled_path) if bundled_path else runtime.model
+        compute_type = "float16" if runtime.device == "cuda" else "int8"
         try:
-            runtime = self.cfg.runtime
-
-            bundled_path = get_bundled_model_path(runtime.model)
-            model_path = str(bundled_path) if bundled_path else runtime.model
-            models_dir = self.cfg.download_root or str(get_app_data_dir() / "models")
-            compute_type = "float16" if runtime.device == "cuda" else "int8"
-            keep_loaded = _resolve_keep_loaded(runtime.keep_loaded)
-
-            if keep_loaded:
-                logger.info(
-                    f"Loading resident Whisper model '{runtime.model}' on "
-                    f"{runtime.device} (kept loaded between requests)..."
-                )
-            else:
-                logger.info(
-                    f"Preloading Whisper model '{runtime.model}' on {runtime.device}..."
-                )
-            self._preloaded_model = _get_or_create_whisper_model(
+            return _get_or_create_whisper_model(
                 model_path,
                 runtime.device,
                 compute_type,
                 models_dir,
                 keep_loaded,
             )
-            logger.info("Whisper model preload complete")
-        except Exception as e:
-            logger.warning(f"Whisper model preload failed: {e}")
-            self._preload_error = e
-            if (
-                isinstance(self.cfg.runtime, LocalSTTRuntime)
-                and self.cfg.runtime.device == "cuda"
-            ):
+        except Exception:
+            if runtime.device == "cuda":
                 _cuda_synchronize()
+            raise
+
+    def _preload_model(self):
+        """Load the primary runtime's model in a background thread."""
+        try:
+            self._preloaded_model = self._load_model(self.cfg.runtime)
+            logger.info("Model preload complete")
+        except Exception as e:
+            logger.warning(f"Model preload failed: {e}")
+            self._preload_error = e
         finally:
             self._model_ready.set()
+
+    def _get_model(self, runtime: Union[LocalSTTRuntime, ParakeetSTTRuntime]):
+        """Return the model for ``runtime``: preloaded if it is the primary."""
+        if self._preload_thread is not None and runtime is self.cfg.runtime:
+            if not self._model_ready.wait(timeout=5):
+                raise RuntimeError("Model preload timed out after 5 seconds")
+            if self._preload_error is None:
+                logger.debug("Using preloaded model")
+                return self._preloaded_model
+            logger.warning("Preload failed, loading model inline")
+        return self._load_model(runtime)
 
     def cleanup(self):
         """Release the preloaded model to free GPU/CPU memory.
@@ -390,19 +571,19 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
             return
 
         runtime = self.cfg.runtime
-        if isinstance(runtime, LocalSTTRuntime) and _resolve_keep_loaded(
+        if isinstance(runtime, _IN_PROCESS_RUNTIMES) and _resolve_keep_loaded(
             runtime.keep_loaded
         ):
             # Model stays resident in _MODEL_CACHE; just drop our reference.
             self._preloaded_model = None
             return
 
-        logger.debug("Releasing preloaded Whisper model")
+        logger.debug("Releasing preloaded model")
         del self._preloaded_model
         self._preloaded_model = None
 
-        # Force garbage collection so CTranslate2's C++ destructor runs
-        # immediately, releasing CUDA memory back to the GPU.
+        # Force garbage collection so the model's native destructors
+        # (CTranslate2, onnxruntime) run immediately, releasing CUDA/CPU memory.
         import gc
 
         gc.collect()
@@ -411,6 +592,9 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
         """Get a human-readable description of a runtime configuration."""
         if isinstance(runtime, LocalSTTRuntime):
             return f"local(model={runtime.model}, device={runtime.device})"
+        elif isinstance(runtime, ParakeetSTTRuntime):
+            threads = runtime.num_threads or _default_parakeet_threads()
+            return f"parakeet(model={runtime.model}, threads={threads})"
         elif isinstance(runtime, LiteLLMSTTRuntime):
             return f"litellm(model={runtime.model})"
         else:
@@ -421,7 +605,6 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
         filename: str,
         runtime: LocalSTTRuntime,
         language: str = "en",
-        download_root: Optional[str] = None,
     ) -> str:
         """Transcribe audio using a local Whisper runtime.
 
@@ -429,7 +612,6 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
             filename: Path to audio file
             runtime: LocalSTTRuntime configuration to use
             language: Language code for transcription (default: "en")
-            download_root: Directory where models are downloaded/cached
 
         Returns:
             str: Transcribed text with leading/trailing whitespace removed
@@ -437,39 +619,7 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
         Raises:
             Exception: Any error during transcription (to allow fallback handling)
         """
-        # Use preloaded model if available and config matches the primary runtime
-        whisper_model = None
-        if self._preload_thread is not None and runtime is self.cfg.runtime:
-            if not self._model_ready.wait(timeout=5):
-                raise RuntimeError("Whisper model preload timed out after 5 seconds")
-            if self._preload_error is None:
-                whisper_model = self._preloaded_model
-                logger.debug("Using preloaded Whisper model")
-            else:
-                logger.warning("Preload failed, loading model inline")
-
-        if whisper_model is None:
-            model = runtime.model
-            device = runtime.device
-
-            bundled_path = get_bundled_model_path(model)
-            model_path = str(bundled_path) if bundled_path else model
-
-            models_dir = download_root or str(get_app_data_dir() / "models")
-            compute_type = "float16" if device == "cuda" else "int8"
-
-            try:
-                whisper_model = _get_or_create_whisper_model(
-                    model_path,
-                    device,
-                    compute_type,
-                    models_dir,
-                    _resolve_keep_loaded(runtime.keep_loaded),
-                )
-            except Exception:
-                if device == "cuda":
-                    _cuda_synchronize()
-                raise
+        whisper_model = self._get_model(runtime)
 
         # Transcribe the audio file
         segments, info = whisper_model.transcribe(
@@ -482,6 +632,23 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
 
         # transcribed_text seems to come back with a leading space, so we strip it
         return transcribed_text.strip()
+
+    def _transcribe_with_parakeet_runtime(
+        self,
+        filename: str,
+        runtime: ParakeetSTTRuntime,
+    ) -> str:
+        """Transcribe audio using a local Parakeet runtime.
+
+        Parakeet detects the spoken language itself, so the stage's
+        ``language`` setting is not used.
+
+        Raises:
+            Exception: Any error during transcription (to allow fallback handling)
+        """
+        model = self._get_model(runtime)
+        audio, sample_rate = _load_audio_for_parakeet(filename)
+        return model.recognize(audio, sample_rate=sample_rate).strip()
 
     def _transcribe_with_litellm_runtime(
         self,
@@ -602,7 +769,7 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
 
         Args:
             filename: Path to audio file
-            runtime: STTRuntime configuration (LocalSTTRuntime or LiteLLMSTTRuntime)
+            runtime: STTRuntime configuration
 
         Returns:
             str: Transcribed text
@@ -615,7 +782,11 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
                 filename=filename,
                 runtime=runtime,
                 language=self.cfg.language,
-                download_root=self.cfg.download_root,
+            )
+        elif isinstance(runtime, ParakeetSTTRuntime):
+            return self._transcribe_with_parakeet_runtime(
+                filename=filename,
+                runtime=runtime,
             )
         elif isinstance(runtime, LiteLLMSTTRuntime):
             return self._transcribe_with_litellm_runtime(
