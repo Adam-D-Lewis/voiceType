@@ -171,8 +171,8 @@ def _get_or_create_whisper_model(
 # =============================================================================
 #
 # Each model runs on the engine its best available build targets:
-# - parakeet-unified-en-0.6b: transcribe-cpp (the ggml engine Handy uses) with
-#   the GGUF build Handy ships.
+# - parakeet-tdt-0.6b-v2 and parakeet-unified-en-0.6b: transcribe-cpp (the
+#   ggml engine Handy uses) with the GGUF builds Handy ships.
 # - parakeet-tdt-0.6b-v3: onnx-asr (onnxruntime) with the full-precision ONNX
 #   export.
 
@@ -194,9 +194,16 @@ class _OnnxAsrModel:
     repo_id: str
 
 
-ParakeetModelName = Literal["parakeet-unified-en-0.6b", "parakeet-tdt-0.6b-v3"]
+ParakeetModelName = Literal[
+    "parakeet-tdt-0.6b-v2", "parakeet-unified-en-0.6b", "parakeet-tdt-0.6b-v3"
+]
 
 PARAKEET_MODELS: dict[str, Union[_GgufModel, _OnnxAsrModel]] = {
+    "parakeet-tdt-0.6b-v2": _GgufModel(
+        repo_id="handy-computer/parakeet-tdt-0.6b-v2-gguf",
+        filename="parakeet-tdt-0.6b-v2-Q8_0.gguf",
+        revision="07cee0616125a08ef619729bb47f40ef747e4bc4",
+    ),
     "parakeet-unified-en-0.6b": _GgufModel(
         repo_id="handy-computer/parakeet-unified-en-0.6b-gguf",
         filename="parakeet-unified-en-0.6b-Q8_0.gguf",
@@ -441,11 +448,12 @@ class ParakeetSTTRuntime(BaseModel):
 
     provider: Literal["parakeet"] = "parakeet"
     model: ParakeetModelName = Field(
-        default="parakeet-unified-en-0.6b",
+        default="parakeet-tdt-0.6b-v2",
         description=(
-            "Parakeet model: parakeet-unified-en-0.6b (English; runs on "
-            "transcribe-cpp) or parakeet-tdt-0.6b-v3 (25 European languages, "
-            "detected automatically; runs on onnx-asr)"
+            "Parakeet model: parakeet-tdt-0.6b-v2 (English, CC-BY-4.0), "
+            "parakeet-unified-en-0.6b (English, NVIDIA Open Model License) or "
+            "parakeet-tdt-0.6b-v3 (25 European languages, detected "
+            "automatically, CC-BY-4.0)"
         ),
     )
     num_threads: Optional[int] = Field(
@@ -459,23 +467,23 @@ class ParakeetSTTRuntime(BaseModel):
     backend: Literal["cpu", "vulkan"] = Field(
         default="cpu",
         description=(
-            "Device for parakeet-unified-en-0.6b: 'cpu', or 'vulkan' to run on "
-            "a GPU through its Vulkan driver."
+            "'cpu', or 'vulkan' to run on a GPU through its Vulkan driver. "
+            "Not supported by parakeet-tdt-0.6b-v3."
         ),
     )
     vocabulary: list[str] = Field(
         default_factory=list,
         description=(
             "Words and names the model should favor, most important first "
-            "(e.g. product names). parakeet-unified-en-0.6b only."
+            "(e.g. product names). Not supported by parakeet-tdt-0.6b-v3."
         ),
     )
     keep_loaded: bool = Field(
         default=False,
         description=(
             "Keep the model resident in memory between transcriptions instead "
-            "of reloading it on every request (about 1.2 GB of RAM for "
-            "parakeet-unified-en-0.6b, 2.8 GB for parakeet-tdt-0.6b-v3)."
+            "of reloading it on every request (about 1.2 GB of RAM, or 2.8 GB "
+            "for parakeet-tdt-0.6b-v3)."
         ),
     )
 
@@ -486,7 +494,8 @@ class ParakeetSTTRuntime(BaseModel):
         ):
             raise ValueError(
                 f"vocabulary and backend='vulkan' are not supported by "
-                f"{self.model}; use model 'parakeet-unified-en-0.6b'"
+                f"{self.model}; use parakeet-tdt-0.6b-v2 or "
+                f"parakeet-unified-en-0.6b"
             )
         return self
 
@@ -536,8 +545,8 @@ class TranscribeConfig(BaseModel):
         default="en",
         description=(
             "Language code for transcription (e.g., en, es, fr). The parakeet "
-            "provider ignores this: Parakeet Unified is English-only and "
-            "Parakeet v3 detects the language itself."
+            "provider ignores this: Parakeet v2 and Unified are English-only "
+            "and Parakeet v3 detects the language itself."
         ),
     )
     audio_format: str = Field(
@@ -748,8 +757,8 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
     ) -> str:
         """Transcribe audio using a local Parakeet runtime.
 
-        The stage's ``language`` setting is not used: Parakeet Unified is
-        English-only, and Parakeet v3 detects the spoken language itself.
+        The stage's ``language`` setting is not used: Parakeet v2 and Unified
+        are English-only, and Parakeet v3 detects the spoken language itself.
 
         Raises:
             Exception: Any error during transcription (to allow fallback handling)

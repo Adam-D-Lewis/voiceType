@@ -20,6 +20,7 @@ from voicetype.pipeline.stages.transcribe import (
     TranscribeConfig,
 )
 
+V2 = "parakeet-tdt-0.6b-v2"
 UNIFIED = "parakeet-unified-en-0.6b"
 V3 = "parakeet-tdt-0.6b-v3"
 
@@ -55,7 +56,7 @@ class TestParakeetConfig:
     def test_defaults(self):
         runtime = ParakeetSTTRuntime()
         assert runtime.provider == "parakeet"
-        assert runtime.model == UNIFIED
+        assert runtime.model == V2
         assert runtime.backend == "cpu"
         assert runtime.vocabulary == []
         assert runtime.num_threads is None
@@ -75,8 +76,14 @@ class TestParakeetConfig:
         assert config.runtime.vocabulary == ["Hex"]
         assert isinstance(config.fallback_runtimes[0], LocalSTTRuntime)
 
-    def test_v3_selectable(self):
-        assert ParakeetSTTRuntime(model=V3).model == V3
+    @pytest.mark.parametrize("model", [UNIFIED, V3])
+    def test_other_models_selectable(self, model):
+        assert ParakeetSTTRuntime(model=model).model == model
+
+    @pytest.mark.parametrize("model", [V2, UNIFIED])
+    def test_gguf_models_accept_vocabulary_and_vulkan(self, model):
+        runtime = ParakeetSTTRuntime(model=model, vocabulary=["Hex"], backend="vulkan")
+        assert runtime.vocabulary == ["Hex"]
 
     def test_rejects_unknown_model(self):
         with pytest.raises(ValidationError):
@@ -158,7 +165,7 @@ class TestParakeetStage:
 
         assert text == "hello world"
         model, threads, models_dir, backend = create.call_args.args
-        assert (model, threads, backend) == (UNIFIED, 2, "cpu")
+        assert (model, threads, backend) == (V2, 2, "cpu")
         assert models_dir.endswith("models")
         ((audio, vocabulary),) = fake.calls
         assert len(audio) == 16_000 + 8_000  # resampled, trailing silence added
@@ -178,7 +185,7 @@ class TestParakeetStage:
 
         assert create.call_count == 1
         assert s2._preloaded_model is next(iter(transcribe_mod._MODEL_CACHE.values()))
-        assert list(transcribe_mod._MODEL_CACHE) == [("parakeet", UNIFIED, 2, "cpu")]
+        assert list(transcribe_mod._MODEL_CACHE) == [("parakeet", V2, 2, "cpu")]
 
     def test_not_kept_loaded_by_default(self):
         with patch.object(
@@ -227,26 +234,27 @@ def not_cached_then(path):
     return download
 
 
-class TestCreateUnifiedModel:
-    """Parakeet Unified loads the pinned GGUF file through transcribe-cpp."""
+class TestCreateGgufModel:
+    """Parakeet v2 and Unified load a pinned GGUF file through transcribe-cpp."""
 
-    def test_downloads_pinned_file_only_when_not_cached(self, tmp_path):
+    @pytest.mark.parametrize("model_name", [V2, UNIFIED])
+    def test_downloads_pinned_file_only_when_not_cached(self, tmp_path, model_name):
         loaded = MagicMock()
         loaded.session.return_value.run.return_value = MagicMock(text="hi")
         with (
             patch(
                 "huggingface_hub.hf_hub_download",
-                side_effect=not_cached_then("/models/unified.gguf"),
+                side_effect=not_cached_then("/models/model.gguf"),
             ) as download,
             patch("transcribe_cpp.Model", return_value=loaded) as model_cls,
             patch("transcribe_cpp.set_log_callback"),
         ):
             model = transcribe_mod._create_parakeet_model(
-                UNIFIED, 3, str(tmp_path), "cpu"
+                model_name, 3, str(tmp_path), "cpu"
             )
             text = model.transcribe(np.zeros(16_000, np.float32), ["Hex"])
 
-        spec = transcribe_mod.PARAKEET_MODELS[UNIFIED]
+        spec = transcribe_mod.PARAKEET_MODELS[model_name]
         assert [c.kwargs["local_files_only"] for c in download.call_args_list] == [
             True,
             False,
@@ -255,7 +263,7 @@ class TestCreateUnifiedModel:
             assert c.args == (spec.repo_id, spec.filename)
             assert c.kwargs["revision"] == spec.revision
             assert c.kwargs["cache_dir"] == str(tmp_path)
-        model_cls.assert_called_once_with("/models/unified.gguf", backend="cpu")
+        model_cls.assert_called_once_with("/models/model.gguf", backend="cpu")
         loaded.session.assert_called_once_with(n_threads=3)
         assert text == "hi"
         run = loaded.session.return_value.run

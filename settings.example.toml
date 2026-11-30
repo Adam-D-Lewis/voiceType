@@ -130,19 +130,20 @@ device = "cuda"  # Device for inference: "cuda" (GPU) or "cpu"
 keep_loaded = false
 
 # Local transcription with NVIDIA Parakeet on the CPU (offline, no GPU needed).
-# "language" is not used: Parakeet Unified is English-only, and Parakeet v3
-# detects the spoken language itself (25 European languages).
+# "language" is not used: Parakeet v2 and Unified are English-only, and
+# Parakeet v3 detects the spoken language itself (25 European languages).
 [stage_configs.Transcribe_parakeet]
 stage_class = "Transcribe"
 
 [stage_configs.Transcribe_parakeet.runtime]
 provider = "parakeet"
-# parakeet-unified-en-0.6b: English, ~700 MB download, ~1.2 GB RAM (default)
-# parakeet-tdt-0.6b-v3: 25 European languages, ~2.5 GB download, ~2.8 GB RAM
-model = "parakeet-unified-en-0.6b"
-# Words and names to favor, most important first (parakeet-unified-en-0.6b only)
+# parakeet-tdt-0.6b-v2: English, ~700 MB download, CC-BY-4.0 (default)
+# parakeet-unified-en-0.6b: English, ~700 MB download, NVIDIA Open Model License
+# parakeet-tdt-0.6b-v3: 25 European languages, ~2.5 GB download, CC-BY-4.0
+model = "parakeet-tdt-0.6b-v2"
+# Words and names to favor, most important first (not parakeet-tdt-0.6b-v3)
 # vocabulary = ["voiceType", "Kubernetes", "PostgreSQL"]
-# backend = "vulkan"  # run on a GPU through Vulkan (parakeet-unified-en-0.6b only)
+# backend = "vulkan"  # run on a GPU through Vulkan (not parakeet-tdt-0.6b-v3)
 # num_threads = 8  # CPU threads (default: about the number of physical cores, max 8)
 keep_loaded = false  # true keeps the model in RAM between transcriptions
 
@@ -332,11 +333,11 @@ stages = [
 #       reloading it each time (default false). Skips per-press load overhead;
 #       trades ~1-2 GB of held VRAM for large models. Toggleable from the tray.
 #   - "parakeet": Uses NVIDIA Parakeet on the CPU (offline); ignores "language"
-#     - model: "parakeet-unified-en-0.6b" (English, default; runs on
-#       transcribe-cpp) or "parakeet-tdt-0.6b-v3" (25 European languages,
-#       detected automatically; runs on onnx-asr)
-#     - vocabulary: words/names to favor, most important first (Unified only)
-#     - backend: "cpu" (default) or "vulkan" for a GPU (Unified only)
+#     - model: "parakeet-tdt-0.6b-v2" (English, default),
+#       "parakeet-unified-en-0.6b" (English, NVIDIA Open Model License) or
+#       "parakeet-tdt-0.6b-v3" (25 European languages, detected automatically)
+#     - vocabulary: words/names to favor, most important first (not v3)
+#     - backend: "cpu" (default) or "vulkan" for a GPU (not v3)
 #     - num_threads: CPU threads (default: about the physical core count, max 8)
 #     - keep_loaded: as for "local"; holds RAM (~1.2 GB Unified, ~2.8 GB v3)
 #   - "litellm": Uses cloud-based transcription (requires OPENAI_API_KEY)
