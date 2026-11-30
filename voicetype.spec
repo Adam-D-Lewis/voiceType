@@ -8,7 +8,11 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 block_cipher = None
 
@@ -40,6 +44,9 @@ hiddenimports = [
     'faster_whisper',
     'onnx_asr',
     'onnxruntime',
+    'transcribe_cpp',
+    'transcribe_cpp_native',
+    'soxr',
     'litellm',
 
     # Audio libraries
@@ -118,6 +125,8 @@ datas = [
 
 # onnx-asr ships small .onnx preprocessing models (Parakeet's feature extractor)
 datas += collect_data_files('onnx_asr')
+# transcribe-cpp loads its ggml libraries (and a contract.json) from its package
+datas += collect_data_files('transcribe_cpp_native')
 
 # Add bundled Whisper models if they exist
 models_dir = project_root / 'voicetype' / 'models'
@@ -127,7 +136,7 @@ if models_dir.exists():
             datas.append((str(model_path), f'voicetype/models/{model_path.name}'))
 
 # Binary files (DLLs, shared libraries)
-binaries = []
+binaries = collect_dynamic_libs('transcribe_cpp_native')
 
 a = Analysis(
     [str(project_root / 'voicetype' / '__main__.py')],

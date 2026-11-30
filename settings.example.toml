@@ -130,16 +130,21 @@ device = "cuda"  # Device for inference: "cuda" (GPU) or "cpu"
 keep_loaded = false
 
 # Local transcription with NVIDIA Parakeet on the CPU (offline, no GPU needed).
-# Downloads about 2.5 GB on first use. Parakeet detects the spoken language
-# itself (25 European languages), so "language" is not used.
+# "language" is not used: Parakeet Unified is English-only, and Parakeet v3
+# detects the spoken language itself (25 European languages).
 [stage_configs.Transcribe_parakeet]
 stage_class = "Transcribe"
 
 [stage_configs.Transcribe_parakeet.runtime]
 provider = "parakeet"
-model = "parakeet-tdt-0.6b-v3"
+# parakeet-unified-en-0.6b: English, ~700 MB download, ~1.2 GB RAM (default)
+# parakeet-tdt-0.6b-v3: 25 European languages, ~2.5 GB download, ~2.8 GB RAM
+model = "parakeet-unified-en-0.6b"
+# Words and names to favor, most important first (parakeet-unified-en-0.6b only)
+# vocabulary = ["voiceType", "Kubernetes", "PostgreSQL"]
+# backend = "vulkan"  # run on a GPU through Vulkan (parakeet-unified-en-0.6b only)
 # num_threads = 8  # CPU threads (default: about the number of physical cores, max 8)
-keep_loaded = false  # true keeps the model in RAM (~2.8 GB) between transcriptions
+keep_loaded = false  # true keeps the model in RAM between transcriptions
 
 # Fall back to Whisper on the GPU if Parakeet fails to load
 [[stage_configs.Transcribe_parakeet.fallback_runtimes]]
@@ -326,10 +331,14 @@ stages = [
 #     - keep_loaded: keep the model resident between transcriptions instead of
 #       reloading it each time (default false). Skips per-press load overhead;
 #       trades ~1-2 GB of held VRAM for large models. Toggleable from the tray.
-#   - "parakeet": Uses NVIDIA Parakeet via onnx-asr, on the CPU (offline)
-#     - model: "parakeet-tdt-0.6b-v3" (detects the language; ignores "language")
+#   - "parakeet": Uses NVIDIA Parakeet on the CPU (offline); ignores "language"
+#     - model: "parakeet-unified-en-0.6b" (English, default; runs on
+#       transcribe-cpp) or "parakeet-tdt-0.6b-v3" (25 European languages,
+#       detected automatically; runs on onnx-asr)
+#     - vocabulary: words/names to favor, most important first (Unified only)
+#     - backend: "cpu" (default) or "vulkan" for a GPU (Unified only)
 #     - num_threads: CPU threads (default: about the physical core count, max 8)
-#     - keep_loaded: as for "local"; holds ~2.8 GB of RAM instead of VRAM
+#     - keep_loaded: as for "local"; holds RAM (~1.2 GB Unified, ~2.8 GB v3)
 #   - "litellm": Uses cloud-based transcription (requires OPENAI_API_KEY)
 #     - model: LiteLLM model identifier (e.g., whisper-1, azure/whisper)
 #

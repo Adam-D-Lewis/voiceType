@@ -130,7 +130,9 @@ channels = ["conda-forge"]
 [tool.pixi.feature.local.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
-onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet TDT v3 (ONNX, CPU)
+transcribe-cpp = ">=0.5.2,<0.6"  # Parakeet Unified (GGUF, CPU)
+soxr = "*"  # resampling recordings to 16 kHz for Parakeet
 
 # Conda packages common across all platforms
 [tool.pixi.feature.local.dependencies]
@@ -169,7 +171,9 @@ channels = ["conda-forge"]
 [tool.pixi.feature.local-cpu.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
-onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet TDT v3 (ONNX, CPU)
+transcribe-cpp = ">=0.5.2,<0.6"  # Parakeet Unified (GGUF, CPU)
+soxr = "*"  # resampling recordings to 16 kHz for Parakeet
 
 # Conda packages common across all platforms
 [tool.pixi.feature.local-cpu.dependencies]
@@ -193,7 +197,9 @@ channels = ["conda-forge"]
 [tool.pixi.feature.windows-build.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"  # CPU-only for smaller bundle
-onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet TDT v3 (ONNX, CPU)
+transcribe-cpp = ">=0.5.2,<0.6"  # Parakeet Unified (GGUF, CPU)
+soxr = "*"  # resampling recordings to 16 kHz for Parakeet
 pyinstaller = "*"     # For creating standalone executables
 
 # Windows-specific build dependencies
@@ -208,7 +214,9 @@ channels = ["conda-forge"]
 [tool.pixi.feature.dev.pypi-dependencies]
 voiceType2 = { path = ".", editable = true }
 faster-whisper = "*"
-onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet models (local, CPU)
+onnx-asr = { version = ">=0.12", extras = ["cpu", "hub"] }  # Parakeet TDT v3 (ONNX, CPU)
+transcribe-cpp = ">=0.5.2,<0.6"  # Parakeet Unified (GGUF, CPU)
+soxr = "*"  # resampling recordings to 16 kHz for Parakeet
 
 # Conda packages for the dev feature
 [tool.pixi.feature.dev.dependencies]

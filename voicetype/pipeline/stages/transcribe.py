@@ -8,13 +8,14 @@ import os
 import sys
 import tempfile
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Callable, Literal, Optional, Union
 
 import numpy as np
 import soundfile as sf
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError, CouldntEncodeError
 
@@ -166,22 +167,51 @@ def _get_or_create_whisper_model(
 
 
 # =============================================================================
-# Parakeet (NVIDIA Parakeet TDT, run on the CPU through onnx-asr)
+# Parakeet (NVIDIA Parakeet models, run on the CPU)
 # =============================================================================
+#
+# Each model runs on the engine its best available build targets:
+# - parakeet-unified-en-0.6b: transcribe-cpp (the ggml engine Handy uses) with
+#   the GGUF build Handy ships.
+# - parakeet-tdt-0.6b-v3: onnx-asr (onnxruntime) with the full-precision ONNX
+#   export.
 
-# Config name -> (onnx-asr model type, Hugging Face repo with the ONNX export).
-PARAKEET_MODELS = {
-    "parakeet-tdt-0.6b-v3": (
-        "nemo-parakeet-tdt-0.6b-v3",
-        "istupakov/parakeet-tdt-0.6b-v3-onnx",
+
+@dataclass(frozen=True)
+class _GgufModel:
+    """A GGUF file for transcribe-cpp, pinned to a commit so it can't change."""
+
+    repo_id: str
+    filename: str
+    revision: str
+
+
+@dataclass(frozen=True)
+class _OnnxAsrModel:
+    """An ONNX export loaded by onnx-asr."""
+
+    model_type: str
+    repo_id: str
+
+
+ParakeetModelName = Literal["parakeet-unified-en-0.6b", "parakeet-tdt-0.6b-v3"]
+
+PARAKEET_MODELS: dict[str, Union[_GgufModel, _OnnxAsrModel]] = {
+    "parakeet-unified-en-0.6b": _GgufModel(
+        repo_id="handy-computer/parakeet-unified-en-0.6b-gguf",
+        filename="parakeet-unified-en-0.6b-Q8_0.gguf",
+        revision="7e948f21b7bdbac698d3318db9d350f1096f3b6c",
+    ),
+    "parakeet-tdt-0.6b-v3": _OnnxAsrModel(
+        model_type="nemo-parakeet-tdt-0.6b-v3",
+        repo_id="istupakov/parakeet-tdt-0.6b-v3-onnx",
     ),
 }
 
-# Sample rates onnx-asr resamples itself; anything else is resampled here first.
-_ONNX_ASR_SAMPLE_RATES = (8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000)
+_PARAKEET_SAMPLE_RATE = 16_000
 
-# Parakeet tends to add a stray word ("and", "but") to audio that stops right
-# at the last word. This much appended silence prevents that.
+# Parakeet v3 tends to add a stray word ("and", "but") to audio that stops
+# right at the last word. This much appended silence prevents that.
 _PARAKEET_TRAILING_SILENCE_S = 0.5
 
 
@@ -194,88 +224,134 @@ def _default_parakeet_threads() -> int:
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
-def _create_parakeet_model(model: str, num_threads: int, models_dir: str):
-    """Load a Parakeet model on the CPU, downloading it on first use.
+class _OnnxAsrParakeet:
+    """An onnx-asr model behind the common ``transcribe`` interface."""
 
-    Like ``_create_whisper_model``, the local cache is tried first so a
-    downloaded model loads without contacting the Hugging Face Hub.
+    def __init__(self, model):
+        self._model = model
+
+    def transcribe(self, audio: np.ndarray, vocabulary: list[str]) -> str:
+        return self._model.recognize(audio, sample_rate=_PARAKEET_SAMPLE_RATE)
+
+
+class _TranscribeCppParakeet:
+    """A transcribe-cpp model and session behind the common interface."""
+
+    def __init__(self, model, session):
+        self._model = model  # must outlive the session
+        self._session = session
+
+    def transcribe(self, audio: np.ndarray, vocabulary: list[str]) -> str:
+        return self._session.run(audio, vocabulary=vocabulary or None).text
+
+
+def _from_cache_or_hub(model: str, load: Callable[[bool], object]):
+    """Call ``load(local_files_only)``: the local cache first, then the Hub.
+
+    Like ``_create_whisper_model``, this avoids a Hub request when the model is
+    already downloaded. The retry also completes an interrupted download.
     """
+    try:
+        return load(True)
+    except FileNotFoundError:
+        logger.info(
+            f"Parakeet model '{model}' not in local cache; "
+            f"downloading from the HuggingFace Hub (one time)..."
+        )
+        return load(False)
+
+
+_transcribe_cpp_logs_routed = False
+
+
+def _route_transcribe_cpp_logs(transcribe_cpp) -> None:
+    """Send transcribe-cpp's native log lines to loguru (per-run detail at DEBUG)."""
+    global _transcribe_cpp_logs_routed
+    if _transcribe_cpp_logs_routed:
+        return
+    levels = {1: "DEBUG", 2: "WARNING", 3: "ERROR", 4: "TRACE"}
+    transcribe_cpp.set_log_callback(
+        lambda level, message: logger.log(
+            levels.get(level, "DEBUG"), f"transcribe-cpp: {message.rstrip()}"
+        )
+    )
+    _transcribe_cpp_logs_routed = True
+
+
+def _create_parakeet_model(model: str, num_threads: int, models_dir: str, backend: str):
+    """Load a Parakeet model, downloading it on first use."""
+    spec = PARAKEET_MODELS[model]
+
+    if isinstance(spec, _GgufModel):
+        import transcribe_cpp
+        from huggingface_hub import hf_hub_download
+
+        _route_transcribe_cpp_logs(transcribe_cpp)
+
+        def load(local_files_only: bool):
+            path = hf_hub_download(
+                spec.repo_id,
+                spec.filename,
+                revision=spec.revision,
+                cache_dir=models_dir,
+                local_files_only=local_files_only,
+            )
+            loaded = transcribe_cpp.Model(path, backend=backend)
+            return _TranscribeCppParakeet(loaded, loaded.session(n_threads=num_threads))
+
+        return _from_cache_or_hub(model, load)
+
     import onnx_asr
     import onnxruntime as rt
     from huggingface_hub import snapshot_download
 
-    model_type, repo_id = PARAKEET_MODELS[model]
     sess_options = rt.SessionOptions()
     sess_options.intra_op_num_threads = num_threads
 
     def load(local_files_only: bool):
         path = snapshot_download(
-            repo_id,
+            spec.repo_id,
             cache_dir=models_dir,
             local_files_only=local_files_only,
             # The repo also has an int8 export, which returned empty text for
             # some clips in testing. Only the full-precision files are needed.
             ignore_patterns=["*int8*"],
         )
-        return onnx_asr.load_model(
-            model_type,
-            path,
-            sess_options=sess_options,
-            providers=["CPUExecutionProvider"],
+        return _OnnxAsrParakeet(
+            onnx_asr.load_model(
+                spec.model_type,
+                path,
+                sess_options=sess_options,
+                providers=["CPUExecutionProvider"],
+            )
         )
 
-    try:
-        return load(local_files_only=True)
-    except FileNotFoundError:
-        # Not downloaded yet, or an earlier download was interrupted.
-        logger.info(
-            f"Parakeet model '{model}' not in local cache; "
-            f"downloading from the HuggingFace Hub (about 2.5 GB)..."
-        )
-        return load(local_files_only=False)
+    return _from_cache_or_hub(model, load)
 
 
 def _get_or_create_parakeet_model(
-    model: str, num_threads: int, models_dir: str, keep_loaded: bool
+    model: str, num_threads: int, models_dir: str, backend: str, keep_loaded: bool
 ):
     """Return a Parakeet model, reusing a cached resident instance if enabled."""
     return _get_or_create_cached(
-        ("parakeet", model, num_threads),
-        lambda: _create_parakeet_model(model, num_threads, models_dir),
+        ("parakeet", model, num_threads, backend),
+        lambda: _create_parakeet_model(model, num_threads, models_dir, backend),
         keep_loaded,
     )
 
 
-def _load_audio_for_parakeet(filename: str) -> tuple[np.ndarray, int]:
-    """Read a recording as mono float32 at a rate onnx-asr accepts, plus silence.
+def _load_audio_for_parakeet(filename: str) -> np.ndarray:
+    """Read a recording as 16 kHz mono float32, with trailing silence appended."""
+    import soxr
 
-    Returns:
-        (samples, sample_rate)
-    """
     audio, sample_rate = sf.read(filename, dtype="float32", always_2d=True)
     audio = audio.mean(axis=1)
-
-    if sample_rate not in _ONNX_ASR_SAMPLE_RATES:
-        # High-rate interfaces (88.2/96/176.4/192 kHz) divide evenly into a
-        # supported rate: average-pool down, which also low-pass filters.
-        factor = next(
-            (sample_rate // r for r in (48_000, 44_100) if sample_rate % r == 0),
-            None,
-        )
-        if factor:
-            audio = audio[: len(audio) // factor * factor]
-            audio = audio.reshape(-1, factor).mean(axis=1)
-            sample_rate //= factor
-        else:
-            target = 16_000
-            n = int(round(len(audio) * target / sample_rate))
-            audio = np.interp(
-                np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio
-            ).astype(np.float32)
-            sample_rate = target
-
-    silence = np.zeros(int(_PARAKEET_TRAILING_SILENCE_S * sample_rate), np.float32)
-    return np.concatenate([audio, silence]), sample_rate
+    if sample_rate != _PARAKEET_SAMPLE_RATE:
+        audio = soxr.resample(audio, sample_rate, _PARAKEET_SAMPLE_RATE)
+    silence = np.zeros(
+        int(_PARAKEET_TRAILING_SILENCE_S * _PARAKEET_SAMPLE_RATE), np.float32
+    )
+    return np.ascontiguousarray(np.concatenate([audio, silence]), dtype=np.float32)
 
 
 def clear_resident_models() -> None:
@@ -361,14 +437,15 @@ class LocalSTTRuntime(BaseModel):
 
 
 class ParakeetSTTRuntime(BaseModel):
-    """Configuration for local Parakeet transcription (CPU, via onnx-asr)."""
+    """Configuration for local Parakeet transcription (CPU by default)."""
 
     provider: Literal["parakeet"] = "parakeet"
-    model: Literal["parakeet-tdt-0.6b-v3"] = Field(
-        default="parakeet-tdt-0.6b-v3",
+    model: ParakeetModelName = Field(
+        default="parakeet-unified-en-0.6b",
         description=(
-            "Parakeet model: parakeet-tdt-0.6b-v3 (25 European languages, "
-            "detected automatically)"
+            "Parakeet model: parakeet-unified-en-0.6b (English; runs on "
+            "transcribe-cpp) or parakeet-tdt-0.6b-v3 (25 European languages, "
+            "detected automatically; runs on onnx-asr)"
         ),
     )
     num_threads: Optional[int] = Field(
@@ -379,13 +456,39 @@ class ParakeetSTTRuntime(BaseModel):
             "cores, capped at 8."
         ),
     )
+    backend: Literal["cpu", "vulkan"] = Field(
+        default="cpu",
+        description=(
+            "Device for parakeet-unified-en-0.6b: 'cpu', or 'vulkan' to run on "
+            "a GPU through its Vulkan driver."
+        ),
+    )
+    vocabulary: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Words and names the model should favor, most important first "
+            "(e.g. product names). parakeet-unified-en-0.6b only."
+        ),
+    )
     keep_loaded: bool = Field(
         default=False,
         description=(
             "Keep the model resident in memory between transcriptions instead "
-            "of reloading it on every request (about 2.8 GB of RAM)."
+            "of reloading it on every request (about 1.2 GB of RAM for "
+            "parakeet-unified-en-0.6b, 2.8 GB for parakeet-tdt-0.6b-v3)."
         ),
     )
+
+    @model_validator(mode="after")
+    def _check_options_supported_by_model(self):
+        if not isinstance(PARAKEET_MODELS[self.model], _GgufModel) and (
+            self.vocabulary or self.backend != "cpu"
+        ):
+            raise ValueError(
+                f"vocabulary and backend='vulkan' are not supported by "
+                f"{self.model}; use model 'parakeet-unified-en-0.6b'"
+            )
+        return self
 
 
 class LiteLLMSTTRuntime(BaseModel):
@@ -432,8 +535,9 @@ class TranscribeConfig(BaseModel):
     language: str = Field(
         default="en",
         description=(
-            "Language code for transcription (e.g., en, es, fr). Parakeet "
-            "detects the language itself and ignores this."
+            "Language code for transcription (e.g., en, es, fr). The parakeet "
+            "provider ignores this: Parakeet Unified is English-only and "
+            "Parakeet v3 detects the language itself."
         ),
     )
     audio_format: str = Field(
@@ -519,6 +623,7 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
                 runtime.model,
                 runtime.num_threads or _default_parakeet_threads(),
                 models_dir,
+                runtime.backend,
                 keep_loaded,
             )
 
@@ -594,7 +699,10 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
             return f"local(model={runtime.model}, device={runtime.device})"
         elif isinstance(runtime, ParakeetSTTRuntime):
             threads = runtime.num_threads or _default_parakeet_threads()
-            return f"parakeet(model={runtime.model}, threads={threads})"
+            return (
+                f"parakeet(model={runtime.model}, backend={runtime.backend}, "
+                f"threads={threads})"
+            )
         elif isinstance(runtime, LiteLLMSTTRuntime):
             return f"litellm(model={runtime.model})"
         else:
@@ -640,15 +748,15 @@ class Transcribe(PipelineStage[Optional[str], Optional[str]]):
     ) -> str:
         """Transcribe audio using a local Parakeet runtime.
 
-        Parakeet detects the spoken language itself, so the stage's
-        ``language`` setting is not used.
+        The stage's ``language`` setting is not used: Parakeet Unified is
+        English-only, and Parakeet v3 detects the spoken language itself.
 
         Raises:
             Exception: Any error during transcription (to allow fallback handling)
         """
         model = self._get_model(runtime)
-        audio, sample_rate = _load_audio_for_parakeet(filename)
-        return model.recognize(audio, sample_rate=sample_rate).strip()
+        audio = _load_audio_for_parakeet(filename)
+        return model.transcribe(audio, runtime.vocabulary).strip()
 
     def _transcribe_with_litellm_runtime(
         self,

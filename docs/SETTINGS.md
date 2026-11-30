@@ -61,7 +61,7 @@ Converts recorded audio to text using speech recognition.
 **Parameters:**
 - `provider` (string): Transcription provider
   - `"local"`: Uses faster-whisper for local transcription (default, offline)
-  - `"parakeet"`: Uses NVIDIA Parakeet (`parakeet-tdt-0.6b-v3`) on the CPU via onnx-asr (offline, no GPU needed; detects the language itself)
+  - `"parakeet"`: Uses NVIDIA Parakeet on the CPU (offline, no GPU needed). `model` is `"parakeet-unified-en-0.6b"` (English, the default; runs on transcribe-cpp and accepts a `vocabulary` list of words to favor) or `"parakeet-tdt-0.6b-v3"` (25 European languages, detected automatically; runs on onnx-asr)
   - `"litellm"`: Uses cloud-based transcription (requires API key)
 - `minimum_duration` (float): Minimum audio duration in seconds to process (default: 0.25)
 

@@ -1,9 +1,10 @@
-"""Tests for the Parakeet (onnx-asr) runtime of the Transcribe stage.
+"""Tests for the Parakeet runtime of the Transcribe stage.
 
-The model constructor is patched, so these run without downloading or loading
-the real model.
+Model constructors are patched, so these run without downloading or loading
+the real models.
 """
 
+from typing import get_args
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -18,6 +19,9 @@ from voicetype.pipeline.stages.transcribe import (
     Transcribe,
     TranscribeConfig,
 )
+
+UNIFIED = "parakeet-unified-en-0.6b"
+V3 = "parakeet-tdt-0.6b-v3"
 
 
 @pytest.fixture(autouse=True)
@@ -36,14 +40,14 @@ def write_wav(path, audio, sample_rate):
 
 
 class FakeParakeet:
-    """Stands in for an onnx-asr model; records what it was asked to transcribe."""
+    """Stands in for a loaded model; records what it was asked to transcribe."""
 
     def __init__(self, text="  hello world "):
         self.text = text
         self.calls = []
 
-    def recognize(self, audio, sample_rate):
-        self.calls.append((audio, sample_rate))
+    def transcribe(self, audio, vocabulary):
+        self.calls.append((audio, vocabulary))
         return self.text
 
 
@@ -51,18 +55,28 @@ class TestParakeetConfig:
     def test_defaults(self):
         runtime = ParakeetSTTRuntime()
         assert runtime.provider == "parakeet"
-        assert runtime.model == "parakeet-tdt-0.6b-v3"
+        assert runtime.model == UNIFIED
+        assert runtime.backend == "cpu"
+        assert runtime.vocabulary == []
         assert runtime.num_threads is None
         assert runtime.keep_loaded is False
 
+    def test_every_model_name_has_a_download(self):
+        names = set(get_args(transcribe_mod.ParakeetModelName))
+        assert names == set(transcribe_mod.PARAKEET_MODELS)
+
     def test_parsed_from_provider_name(self):
         config = TranscribeConfig(
-            runtime={"provider": "parakeet", "num_threads": 4},
+            runtime={"provider": "parakeet", "num_threads": 4, "vocabulary": ["Hex"]},
             fallback_runtimes=[{"provider": "local", "model": "tiny"}],
         )
         assert isinstance(config.runtime, ParakeetSTTRuntime)
         assert config.runtime.num_threads == 4
+        assert config.runtime.vocabulary == ["Hex"]
         assert isinstance(config.fallback_runtimes[0], LocalSTTRuntime)
+
+    def test_v3_selectable(self):
+        assert ParakeetSTTRuntime(model=V3).model == V3
 
     def test_rejects_unknown_model(self):
         with pytest.raises(ValidationError):
@@ -73,6 +87,13 @@ class TestParakeetConfig:
             ParakeetSTTRuntime(num_threads=0)
 
     @pytest.mark.parametrize(
+        "options", [{"vocabulary": ["Hex"]}, {"backend": "vulkan"}]
+    )
+    def test_unified_only_options_rejected_for_v3(self, options):
+        with pytest.raises(ValidationError, match="not supported by"):
+            ParakeetSTTRuntime(model=V3, **options)
+
+    @pytest.mark.parametrize(
         "cpu_count, expected", [(32, 8), (16, 8), (4, 2), (1, 1), (None, 1)]
     )
     def test_default_threads(self, monkeypatch, cpu_count, expected):
@@ -81,19 +102,19 @@ class TestParakeetConfig:
 
 
 class TestLoadAudio:
-    """Recordings are read as mono at a rate onnx-asr accepts, plus 0.5 s silence."""
+    """Recordings are read as 16 kHz mono float32, plus 0.5 s of silence."""
 
-    def test_supported_rate_kept_and_silence_appended(self, tmp_path):
-        tone = 0.5 * np.sin(np.linspace(0, 100, 48_000)).astype(np.float32)
-        path = write_wav(tmp_path / "a.wav", tone, 48_000)
+    def test_16k_kept_and_silence_appended(self, tmp_path):
+        tone = 0.5 * np.sin(np.linspace(0, 100, 16_000)).astype(np.float32)
+        path = write_wav(tmp_path / "a.wav", tone, 16_000)
 
-        audio, rate = transcribe_mod._load_audio_for_parakeet(path)
+        audio = transcribe_mod._load_audio_for_parakeet(path)
 
-        assert rate == 48_000
         assert audio.dtype == np.float32
-        assert len(audio) == 48_000 + 24_000
-        np.testing.assert_allclose(audio[:48_000], tone, atol=1e-3)
-        assert not audio[48_000:].any()
+        assert audio.flags["C_CONTIGUOUS"]
+        assert len(audio) == 16_000 + 8_000
+        np.testing.assert_allclose(audio[:16_000], tone, atol=1e-3)
+        assert not audio[16_000:].any()
 
     def test_stereo_mixed_to_mono(self, tmp_path):
         stereo = np.stack(
@@ -102,27 +123,21 @@ class TestLoadAudio:
         )
         path = write_wav(tmp_path / "s.wav", stereo, 16_000)
 
-        audio, rate = transcribe_mod._load_audio_for_parakeet(path)
+        audio = transcribe_mod._load_audio_for_parakeet(path)
 
-        assert rate == 16_000
         assert audio.ndim == 1
         np.testing.assert_allclose(audio[:16_000], 0.125, atol=1e-3)
 
-    def test_high_rate_pooled_down(self, tmp_path):
-        path = write_wav(tmp_path / "h.wav", np.zeros(96_000, np.float32), 96_000)
+    @pytest.mark.parametrize("rate", [48_000, 44_100, 96_000, 12_345])
+    def test_resampled_to_16k(self, tmp_path, rate):
+        level = np.full(rate, 0.25, np.float32)  # one second
+        path = write_wav(tmp_path / "r.wav", level, rate)
 
-        audio, rate = transcribe_mod._load_audio_for_parakeet(path)
+        audio = transcribe_mod._load_audio_for_parakeet(path)
 
-        assert rate == 48_000
-        assert len(audio) == 48_000 + 24_000
-
-    def test_unsupported_rate_resampled_to_16k(self, tmp_path):
-        path = write_wav(tmp_path / "o.wav", np.zeros(12_345, np.float32), 12_345)
-
-        audio, rate = transcribe_mod._load_audio_for_parakeet(path)
-
-        assert rate == 16_000
-        assert len(audio) == 16_000 + 8_000
+        assert audio.dtype == np.float32
+        assert abs(len(audio) - (16_000 + 8_000)) <= 1
+        np.testing.assert_allclose(audio[4_000:12_000], 0.25, atol=1e-2)
 
 
 class TestParakeetStage:
@@ -131,23 +146,23 @@ class TestParakeetStage:
 
     def test_transcribes_with_preloaded_model(self, tmp_path):
         fake = FakeParakeet()
-        path = write_wav(tmp_path / "r.wav", np.zeros(16_000, np.float32), 16_000)
+        path = write_wav(tmp_path / "r.wav", np.zeros(48_000, np.float32), 48_000)
 
         with patch.object(
             transcribe_mod, "_create_parakeet_model", return_value=fake
         ) as create:
-            stage = Transcribe(config=self._cfg())
+            stage = Transcribe(config=self._cfg(vocabulary=["Hex", "OpenCode"]))
             assert stage._model_ready.wait(timeout=10)
             assert stage._preload_error is None
             text = stage.execute(path, MagicMock())
 
         assert text == "hello world"
-        model, threads, models_dir = create.call_args.args
-        assert (model, threads) == ("parakeet-tdt-0.6b-v3", 2)
+        model, threads, models_dir, backend = create.call_args.args
+        assert (model, threads, backend) == (UNIFIED, 2, "cpu")
         assert models_dir.endswith("models")
-        ((audio, sample_rate),) = fake.calls
-        assert sample_rate == 16_000
-        assert len(audio) == 16_000 + 8_000  # trailing silence added
+        ((audio, vocabulary),) = fake.calls
+        assert len(audio) == 16_000 + 8_000  # resampled, trailing silence added
+        assert vocabulary == ["Hex", "OpenCode"]
 
     def test_keep_loaded_reuses_model(self):
         with patch.object(
@@ -163,9 +178,7 @@ class TestParakeetStage:
 
         assert create.call_count == 1
         assert s2._preloaded_model is next(iter(transcribe_mod._MODEL_CACHE.values()))
-        assert list(transcribe_mod._MODEL_CACHE) == [
-            ("parakeet", "parakeet-tdt-0.6b-v3", 2)
-        ]
+        assert list(transcribe_mod._MODEL_CACHE) == [("parakeet", UNIFIED, 2, "cpu")]
 
     def test_not_kept_loaded_by_default(self):
         with patch.object(
@@ -202,28 +215,83 @@ class TestParakeetStage:
         assert text == "from whisper"
 
 
-class TestCreateParakeetModel:
-    """The model is loaded from the local cache first and downloaded only if missing."""
+def not_cached_then(path):
+    """A fake Hub download: missing from the local cache, then downloaded."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
 
-    def test_downloads_only_when_not_cached(self, tmp_path):
-        from huggingface_hub.errors import LocalEntryNotFoundError
+    def download(*args, **kwargs):
+        if kwargs["local_files_only"]:
+            raise LocalEntryNotFoundError("not cached")
+        return path
 
-        def fake_snapshot(repo_id, **kwargs):
-            if kwargs["local_files_only"]:
-                raise LocalEntryNotFoundError("not cached")
-            return "/models/parakeet"
+    return download
 
+
+class TestCreateUnifiedModel:
+    """Parakeet Unified loads the pinned GGUF file through transcribe-cpp."""
+
+    def test_downloads_pinned_file_only_when_not_cached(self, tmp_path):
+        loaded = MagicMock()
+        loaded.session.return_value.run.return_value = MagicMock(text="hi")
         with (
             patch(
-                "huggingface_hub.snapshot_download", side_effect=fake_snapshot
-            ) as snapshot,
-            patch("onnx_asr.load_model", return_value="model") as load,
+                "huggingface_hub.hf_hub_download",
+                side_effect=not_cached_then("/models/unified.gguf"),
+            ) as download,
+            patch("transcribe_cpp.Model", return_value=loaded) as model_cls,
+            patch("transcribe_cpp.set_log_callback"),
         ):
             model = transcribe_mod._create_parakeet_model(
-                "parakeet-tdt-0.6b-v3", 3, str(tmp_path)
+                UNIFIED, 3, str(tmp_path), "cpu"
             )
+            text = model.transcribe(np.zeros(16_000, np.float32), ["Hex"])
 
-        assert model == "model"
+        spec = transcribe_mod.PARAKEET_MODELS[UNIFIED]
+        assert [c.kwargs["local_files_only"] for c in download.call_args_list] == [
+            True,
+            False,
+        ]
+        for c in download.call_args_list:
+            assert c.args == (spec.repo_id, spec.filename)
+            assert c.kwargs["revision"] == spec.revision
+            assert c.kwargs["cache_dir"] == str(tmp_path)
+        model_cls.assert_called_once_with("/models/unified.gguf", backend="cpu")
+        loaded.session.assert_called_once_with(n_threads=3)
+        assert text == "hi"
+        run = loaded.session.return_value.run
+        assert run.call_args.kwargs["vocabulary"] == ["Hex"]
+
+    def test_empty_vocabulary_passed_as_none(self, tmp_path):
+        loaded = MagicMock()
+        with (
+            patch("huggingface_hub.hf_hub_download", return_value="/m.gguf"),
+            patch("transcribe_cpp.Model", return_value=loaded),
+            patch("transcribe_cpp.set_log_callback"),
+        ):
+            model = transcribe_mod._create_parakeet_model(
+                UNIFIED, 3, str(tmp_path), "vulkan"
+            )
+            model.transcribe(np.zeros(16_000, np.float32), [])
+
+        assert loaded.session.return_value.run.call_args.kwargs["vocabulary"] is None
+
+
+class TestCreateV3Model:
+    """Parakeet v3 loads the full-precision ONNX export through onnx-asr."""
+
+    def test_downloads_only_when_not_cached(self, tmp_path):
+        onnx_model = MagicMock()
+        onnx_model.recognize.return_value = "hi"
+        with (
+            patch(
+                "huggingface_hub.snapshot_download",
+                side_effect=not_cached_then("/models/parakeet"),
+            ) as snapshot,
+            patch("onnx_asr.load_model", return_value=onnx_model) as load,
+        ):
+            model = transcribe_mod._create_parakeet_model(V3, 3, str(tmp_path), "cpu")
+            text = model.transcribe(np.zeros(16_000, np.float32), [])
+
         assert [c.kwargs["local_files_only"] for c in snapshot.call_args_list] == [
             True,
             False,
@@ -236,16 +304,16 @@ class TestCreateParakeetModel:
         assert load_call.args == ("nemo-parakeet-tdt-0.6b-v3", "/models/parakeet")
         assert load_call.kwargs["providers"] == ["CPUExecutionProvider"]
         assert load_call.kwargs["sess_options"].intra_op_num_threads == 3
+        assert text == "hi"
+        assert onnx_model.recognize.call_args.kwargs["sample_rate"] == 16_000
 
     def test_cached_model_loads_without_network(self, tmp_path):
         with (
             patch(
                 "huggingface_hub.snapshot_download", return_value="/models/parakeet"
             ) as snapshot,
-            patch("onnx_asr.load_model", return_value="model"),
+            patch("onnx_asr.load_model"),
         ):
-            transcribe_mod._create_parakeet_model(
-                "parakeet-tdt-0.6b-v3", 3, str(tmp_path)
-            )
+            transcribe_mod._create_parakeet_model(V3, 3, str(tmp_path), "cpu")
 
         assert [c.kwargs["local_files_only"] for c in snapshot.call_args_list] == [True]
