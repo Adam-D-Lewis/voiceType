@@ -151,9 +151,14 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
         # Escape special regex characters
         escaped_typo = re.escape(typo)
 
-        # Add word boundaries if needed
+        # Whole words: no word character may touch the match. \b gets this
+        # wrong when a typo starts or ends with punctuation: before "'em" it
+        # requires a word character, so it matches "rock'em", not "tell 'em".
+        # A whitespace edge already ends the word, so it needs no check.
         if whole_word_only:
-            pattern_str = rf"\b{escaped_typo}\b"
+            before = "" if typo[:1].isspace() else r"(?<!\w)"
+            after = "" if typo[-1:].isspace() else r"(?!\w)"
+            pattern_str = f"{before}{escaped_typo}{after}"
         else:
             pattern_str = escaped_typo
 
