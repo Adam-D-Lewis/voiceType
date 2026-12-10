@@ -106,6 +106,37 @@ class TestCorrectTypos:
         # Should only replace "test", not "testing"
         assert result == "This is a exam and testing"
 
+    def test_whole_word_typo_starting_with_punctuation(self):
+        """Test that a typo starting with an apostrophe matches whole words."""
+        config = {"corrections": [["'em", "them"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("let 'em pick, then see 'em.", context)
+        assert result == "let them pick, then see them."
+
+        # Not inside a contraction, and not the start of a longer word
+        result = stage.execute("rock'em and the 'emergency' button", context)
+        assert result == "rock'em and the 'emergency' button"
+
+    def test_whole_word_typo_ending_with_punctuation(self):
+        """Test that a typo ending with a period matches whole words."""
+        config = {"corrections": [["etc.", "et cetera"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("apples, pears, etc. and more", context)
+        assert result == "apples, pears, et cetera and more"
+
+    def test_whole_word_typo_with_leading_space(self):
+        """Test that a leading space in a typo works as its word boundary."""
+        config = {"corrections": [[" 'em", " them"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("look at 'em later", context)
+        assert result == "look at them later"
+
     def test_substring_matching_override(self):
         """Test substring matching with whole_word_only=false."""
         config = {
@@ -201,7 +232,6 @@ class TestCorrectTypos:
         context = create_test_context()
 
         # Should only match literal "test.", not "testa" (where . is wildcard)
-        # Need whole_word_only=false since "." is not a word character
         result = stage.execute("test. testa", context)
         assert result == "exam testa"
 
