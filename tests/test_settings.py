@@ -283,6 +283,29 @@ class TestSettingsLoading:
         finally:
             temp_file.unlink()
 
+    def test_load_settings_string_starting_with_comma(self, tmp_path):
+        """Test that a typo rule may start with a comma.
+
+        The toml package crashed on such a rule, so the app could not start.
+        """
+        settings_file = tmp_path / "settings.toml"
+        settings_file.write_text(
+            """
+            [stage_configs.CorrectTypos]
+            corrections = [
+                [", um.", ".", "whole_word_only=false"],
+                [',? *\\buh\\b', "", "regex=true"],
+            ]
+            """
+        )
+
+        settings = load_settings(settings_file)
+
+        assert settings.stage_configs["CorrectTypos"]["corrections"] == [
+            [", um.", ".", "whole_word_only=false"],
+            [r",? *\buh\b", "", "regex=true"],
+        ]
+
     def test_load_settings_validates_on_load(self, captured_logs):
         """Test that validation runs when loading settings."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
