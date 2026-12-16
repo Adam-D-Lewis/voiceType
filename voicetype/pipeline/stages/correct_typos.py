@@ -198,18 +198,19 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
                 )
                 continue
 
-            typo, correction, case_sensitive, whole_word_only, regex = (
-                self._parse_correction_entry(entry)
-            )
-
+            # Catch everything: a broken rule can raise much more than re.error,
+            # and this runs on every dictation, so one would fail them all.
             try:
+                typo, correction, case_sensitive, whole_word_only, regex = (
+                    self._parse_correction_entry(entry)
+                )
                 pattern = self._compile_pattern(
                     typo, case_sensitive, whole_word_only, regex
                 )
                 # sub() checks the correction's group references even when nothing
                 # matches. Do that now, so a bad one can't fail a dictation later.
                 pattern.sub(correction, "")
-            except (re.error, IndexError) as e:
+            except Exception as e:
                 logger.error(f"Invalid correction {entry}: {e}. Skipping.")
                 continue
 

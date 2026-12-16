@@ -312,10 +312,14 @@ class TestCorrectTypos:
             ["(unclosed", "x", "regex=true"],
             [r"(one) group", r"\2", "regex=true"],
             [r"(one) group", r"\g<missing>", "regex=true"],
+            ["o{9999999999}", "x", "regex=true"],  # OverflowError
+            ["(?a)(?u)one", "x", "regex=true"],  # ValueError
+            ["one", 1],
+            ["one", "two", True],
         ],
     )
-    def test_invalid_regex_rule_skipped(self, rule):
-        """Test that a broken regex rule is skipped and the others still apply."""
+    def test_broken_rule_skipped(self, rule):
+        """Test that a broken rule is skipped and the others still apply."""
         config = {"corrections": [rule, ["test", "exam"]]}
         stage = CorrectTypos(config)
         context = create_test_context()
