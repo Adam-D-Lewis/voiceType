@@ -264,3 +264,61 @@ class TestCorrectTypos:
         # The typo "whole_work_only" is ignored, so whole_word_only stays True
         result = stage.execute("test testing", context)
         assert result == "exam testing"  # Only whole word matched, not "testing"
+
+    def test_regex_correction(self):
+        """Test that regex=true treats the typo as a regular expression."""
+        config = {"corrections": [[r"\b(um|uh)\b,? *", "", "regex=true"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("The, um, umbrella is uh over there", context)
+        assert result == "The, umbrella is over there"
+
+    def test_regex_correction_with_group_reference(self):
+        """Test that a regex correction can reuse groups from the match."""
+        config = {"corrections": [[r"(\d+) percent", r"\1%", "regex=true"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("Up 5 percent, then 12 Percent", context)
+        assert result == "Up 5%, then 12%"
+
+    def test_regex_sets_its_own_word_boundaries(self):
+        """Test that whole_word_only does not apply to regex corrections."""
+        config = {
+            "whole_word_only": True,
+            "corrections": [["colou?r", "hue", "regex=true"]],
+        }
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("Colors and colour", context)
+        assert result == "hues and hue"
+
+    def test_regex_with_case_sensitive_override(self):
+        """Test that case_sensitive applies to regex corrections."""
+        config = {
+            "corrections": [["colou?r", "hue", "regex=true", "case_sensitive=true"]],
+        }
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("Colour and color", context)
+        assert result == "Colour and hue"
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            ["(unclosed", "x", "regex=true"],
+            [r"(one) group", r"\2", "regex=true"],
+            [r"(one) group", r"\g<missing>", "regex=true"],
+        ],
+    )
+    def test_invalid_regex_rule_skipped(self, rule):
+        """Test that a broken regex rule is skipped and the others still apply."""
+        config = {"corrections": [rule, ["test", "exam"]]}
+        stage = CorrectTypos(config)
+        context = create_test_context()
+
+        result = stage.execute("one group test", context)
+        assert result == "one group exam"
