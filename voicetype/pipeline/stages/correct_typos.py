@@ -33,7 +33,7 @@ class CorrectTyposConfig(BaseModel):
 
 @STAGE_REGISTRY.register
 class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
-    """Replace configured typos with correct spellings.
+    r"""Replace configured typos with correct spellings.
 
     This stage allows you to fix common speech-to-text errors, correct
     capitalization, or standardize terminology before text is typed.
@@ -49,6 +49,11 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
       [typo, correction] or [typo, correction, override1, override2, ...]
       where each override is a separate "key=value" string.
 
+    The override "regex=true" makes the typo a Python regular expression, and
+    lets the correction use its groups (\1). The expression sets its own word
+    boundaries, so whole_word_only does not apply to it. Write it in single
+    quotes: in double quotes, TOML turns \b into a backspace character.
+
     Example config:
         [correct_typos_stage]
         whole_word_only = true
@@ -58,6 +63,7 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
             ["Python", "python", "case_sensitive=true"],
             ["kubectl", "kubectl", "whole_word_only=false"],
             ["Pixie", "Pixi", "case_sensitive=true", "whole_word_only=false"],
+            ['(\d+) percent', '\1%', "regex=true"],
         ]
     """
 
@@ -83,7 +89,7 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
         self._patterns = self._parse_and_compile_corrections()
 
     # Valid override keys for validation
-    VALID_OVERRIDE_KEYS = {"case_sensitive", "whole_word_only"}
+    VALID_OVERRIDE_KEYS = {"case_sensitive", "whole_word_only", "regex"}
 
     def _parse_correction_entry(self, entry: list) -> tuple:
         """Parse a correction entry from config.
@@ -94,7 +100,7 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
                    Example: ["typo", "fix", "case_sensitive=true", "whole_word_only=false"]
 
         Returns:
-            Tuple of (typo, correction, case_sensitive, whole_word_only)
+            Tuple of (typo, correction, case_sensitive, whole_word_only, regex)
         """
         typo = entry[0]
         correction = entry[1]
@@ -102,6 +108,7 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
         # Start with defaults
         case_sensitive = self.case_sensitive
         whole_word_only = self.whole_word_only
+        regex = False
 
         # Parse overrides if present - each is a separate argument
         for override_arg in entry[2:]:
@@ -132,11 +139,13 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
                 case_sensitive = value == "true"
             elif key == "whole_word_only":
                 whole_word_only = value == "true"
+            elif key == "regex":
+                regex = value == "true"
 
-        return typo, correction, case_sensitive, whole_word_only
+        return typo, correction, case_sensitive, whole_word_only, regex
 
     def _compile_pattern(
-        self, typo: str, case_sensitive: bool, whole_word_only: bool
+        self, typo: str, case_sensitive: bool, whole_word_only: bool, regex: bool
     ) -> re.Pattern:
         """Compile a regex pattern for a typo.
 
@@ -144,6 +153,7 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
             typo: The typo text to match
             case_sensitive: Whether matching is case sensitive
             whole_word_only: Whether to match only whole words
+            regex: Whether the typo is a regular expression, used as written
 
         Returns:
             Compiled regex pattern
@@ -151,11 +161,13 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
         # Escape special regex characters
         escaped_typo = re.escape(typo)
 
-        # Whole words: no word character may touch the match. \b gets this
-        # wrong when a typo starts or ends with punctuation: before "'em" it
-        # requires a word character, so it matches "rock'em", not "tell 'em".
-        # A whitespace edge already ends the word, so it needs no check.
-        if whole_word_only:
+        if regex:
+            pattern_str = typo
+        elif whole_word_only:
+            # Whole words: no word character may touch the match. \b gets this
+            # wrong when a typo starts or ends with punctuation: before "'em" it
+            # requires a word character, so it matches "rock'em", not "tell 'em".
+            # A whitespace edge already ends the word, so it needs no check.
             before = "" if typo[:1].isspace() else r"(?<!\w)"
             after = "" if typo[-1:].isspace() else r"(?!\w)"
             pattern_str = f"{before}{escaped_typo}{after}"
@@ -186,11 +198,22 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
                 )
                 continue
 
-            typo, correction, case_sensitive, whole_word_only = (
-                self._parse_correction_entry(entry)
-            )
+            # Catch everything: a broken rule can raise much more than re.error,
+            # and this runs on every dictation, so one would fail them all.
+            try:
+                typo, correction, case_sensitive, whole_word_only, regex = (
+                    self._parse_correction_entry(entry)
+                )
+                pattern = self._compile_pattern(
+                    typo, case_sensitive, whole_word_only, regex
+                )
+                # sub() checks the correction's group references even when nothing
+                # matches. Do that now, so a bad one can't fail a dictation later.
+                pattern.sub(correction, "")
+            except Exception as e:
+                logger.error(f"Invalid correction {entry}: {e}. Skipping.")
+                continue
 
-            pattern = self._compile_pattern(typo, case_sensitive, whole_word_only)
             patterns.append((pattern, correction, typo))
 
         logger.debug(f"Loaded {len(patterns)} typo correction(s)")
@@ -221,11 +244,11 @@ class CorrectTypos(PipelineStage[Optional[str], Optional[str]]):
 
         # Apply each correction pattern
         for pattern, replacement, original_typo in self._patterns:
-            matches = pattern.findall(result)
-            if matches:
+            match = pattern.search(result)
+            if match:
                 result = pattern.sub(replacement, result)
                 # Log the first match found
-                corrections_made.append(f"'{matches[0]}' → '{replacement}'")
+                corrections_made.append(f"'{match.group()}' → '{replacement}'")
 
         if corrections_made:
             logger.info(

@@ -165,6 +165,9 @@ corrections = [
     ["machinelearning", "machine learning"],
     ["air quotes", "error codes"],
     ["Python", "python", "case_sensitive=true"],
+    # regex=true: the typo is a Python regular expression, and the correction can
+    # use its groups (\1). Write it in single quotes, so TOML keeps the backslashes.
+    # ['\b(um|uh)\b,? *', "", "regex=true"],  # strip filler words
 ]
 
 [stage_configs.TypeText_default]
