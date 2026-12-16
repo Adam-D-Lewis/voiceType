@@ -1,7 +1,7 @@
+import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import toml
 from loguru import logger
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings
@@ -188,7 +188,8 @@ def load_settings(settings_file: Path | None = None) -> Settings:
     defaults = Settings()
 
     if settings_file and settings_file.is_file():
-        data = toml.load(settings_file)
+        with settings_file.open("rb") as f:
+            data = tomllib.load(f)
 
         # Deep merge stage_configs if present
         if "stage_configs" in data and defaults.stage_configs:
