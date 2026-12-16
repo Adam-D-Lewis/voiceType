@@ -20,7 +20,9 @@ jobs:
           submodules: true
 
       - name: Install Dependencies via apt
-        run: sudo apt install libportaudio2 pulseaudio xvfb gir1.2-ayatanaappindicator3-0.1 -y
+        run: |
+          sudo apt update
+          sudo apt install libportaudio2 pulseaudio xvfb gir1.2-ayatanaappindicator3-0.1 -y
 
       # Since Ubuntu 26.04, PortAudio won't initialize without a sound server,
       # and that makes `import sounddevice` fail.
