@@ -87,7 +87,7 @@ class HotkeyDispatcher:
             return False
 
         # Create trigger event
-        trigger_event = HotkeyTriggerEvent()
+        trigger_event = HotkeyTriggerEvent(hotkey)
         self.active_events[hotkey] = trigger_event
 
         logger.debug(f"Hotkey pressed: {hotkey} -> pipeline '{pipeline.name}'")

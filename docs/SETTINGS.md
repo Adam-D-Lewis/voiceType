@@ -83,7 +83,8 @@ Converts recorded audio to text using speech recognition.
 
 Types the transcribed text at the current cursor position.
 
-**Parameters:** None
+**Parameters:**
+- `modifier_release_delay` (float): Seconds to wait after a hotkey with modifiers (e.g. `<ctrl>+<alt>+<space>`) is released before typing, so keys you are still holding don't turn the text into shortcuts (default: 0.1). Only used on Wayland; elsewhere voiceType checks the keys and waits for them to be released
 
 **Input:** Text string
 **Output:** None
