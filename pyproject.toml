@@ -145,6 +145,8 @@ pyobjc-framework-Quartz = ">=8.0"
 
 [tool.pixi.target.linux-64.dependencies]
 libxkbcommon = "*"  # Required for eitype build
+portaudio = "*"  # sounddevice needs it for recording
+alsa-plugins = "*"  # lets PortAudio record through PulseAudio/PipeWire
 
 [tool.pixi.target.linux-64.pypi-dependencies]
 dbus-next = ">=0.2.3"  # Wayland GlobalShortcuts portal support
