@@ -343,10 +343,14 @@ def service_status():
 
 def _remote_pipeline_stages(settings) -> list[str]:
     """Stages for a remote pipeline: the first local pipeline's, typing remotely."""
+    from voicetype.settings import get_pipeline_hotkeys
+
     stage_configs = settings.stage_configs or {}
     for pipeline in settings.pipelines or []:
-        if not pipeline.get("enabled", True) or pipeline.get("hotkey", "").startswith(
-            "remote:"
+        if not pipeline.get("enabled", True):
+            continue
+        if all(
+            hotkey.startswith("remote:") for hotkey in get_pipeline_hotkeys(pipeline)
         ):
             continue
         stages = []

@@ -1,8 +1,11 @@
 """Tests for Transcribe stage configuration validation."""
 
+from unittest.mock import MagicMock, patch
+
 import pytest
 from pydantic import ValidationError
 
+import voicetype.pipeline.stages.transcribe as transcribe_mod
 from voicetype.pipeline.stages.transcribe import (
     LiteLLMSTTRuntime,
     LocalSTTRuntime,
@@ -186,3 +189,35 @@ class TestTranscribeStageInit:
         )
         assert stage.cfg.language == "ja"
         assert stage.cfg.download_root == "/custom/models"
+
+
+class TestWhisperVocabulary:
+    """The local (Whisper) runtime passes its vocabulary as faster-whisper hotwords."""
+
+    def test_defaults_to_empty(self):
+        assert LocalSTTRuntime().vocabulary == []
+
+    @pytest.mark.parametrize(
+        "vocabulary, hotwords",
+        [([], None), (["Hex", "OpenCode"], "Hex, OpenCode")],
+    )
+    def test_passed_as_hotwords(self, vocabulary, hotwords):
+        whisper = MagicMock()
+        whisper.transcribe.return_value = ([MagicMock(text=" hello")], None)
+        cfg = {
+            "runtime": {
+                "provider": "local",
+                "model": "tiny",
+                "vocabulary": vocabulary,
+            }
+        }
+
+        with patch.object(
+            transcribe_mod, "_create_whisper_model", return_value=whisper
+        ):
+            stage = Transcribe(config=cfg)
+            assert stage._model_ready.wait(timeout=10)
+            text = stage._transcribe_with_fallbacks("clip.wav")
+
+        assert text == "hello"
+        assert whisper.transcribe.call_args.kwargs["hotwords"] == hotwords

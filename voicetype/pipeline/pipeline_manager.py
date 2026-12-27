@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from voicetype.settings import get_pipeline_hotkeys
+
 from .context import IconController
 from .pipeline_executor import PipelineExecutor
 from .resource_manager import ResourceManager
@@ -24,7 +26,7 @@ class PipelineConfig:
         self,
         name: str,
         enabled: bool,
-        hotkey: str,
+        hotkeys: List[str],
         stages: List[Dict[str, Any]],
     ):
         """Initialize pipeline configuration.
@@ -32,18 +34,18 @@ class PipelineConfig:
         Args:
             name: Unique pipeline name
             enabled: Whether pipeline is enabled
-            hotkey: Hotkey string to trigger this pipeline
+            hotkeys: Hotkey strings that each trigger this pipeline
             stages: List of stage configurations
         """
         self.name = name
         self.enabled = enabled
-        self.hotkey = hotkey
+        self.hotkeys = hotkeys
         self.stages = stages
 
     def __repr__(self):
         return (
             f"PipelineConfig(name={self.name}, enabled={self.enabled}, "
-            f"hotkey={self.hotkey}, stages={len(self.stages)})"
+            f"hotkeys={self.hotkeys}, stages={len(self.stages)})"
         )
 
 
@@ -101,16 +103,18 @@ class PipelineManager:
         for config in pipelines_config:
             name = config["name"]
             enabled = config.get("enabled", True)
-            hotkey = config["hotkey"]
+            hotkeys = get_pipeline_hotkeys(config)
             stages_input = config["stages"]
 
             # Validate hotkey uniqueness (only for enabled pipelines)
-            if enabled and hotkey in self.hotkey_to_pipeline:
-                conflicting = self.hotkey_to_pipeline[hotkey]
-                raise ValueError(
-                    f"Hotkey conflict: '{hotkey}' is used by both "
-                    f"'{conflicting}' and '{name}'"
-                )
+            if enabled:
+                for hotkey in hotkeys:
+                    if hotkey in self.hotkey_to_pipeline:
+                        conflicting = self.hotkey_to_pipeline[hotkey]
+                        raise ValueError(
+                            f"Hotkey conflict: '{hotkey}' is used by both "
+                            f"'{conflicting}' and '{name}'"
+                        )
 
             # Resolve stages: convert stage names to full stage configs
             stages = self._resolve_stages(stages_input, stage_definitions)
@@ -123,16 +127,17 @@ class PipelineManager:
 
             # Create pipeline config
             pipeline = PipelineConfig(
-                name=name, enabled=enabled, hotkey=hotkey, stages=stages
+                name=name, enabled=enabled, hotkeys=hotkeys, stages=stages
             )
 
             self.pipelines[name] = pipeline
             if enabled:
-                self.hotkey_to_pipeline[hotkey] = name
+                for hotkey in hotkeys:
+                    self.hotkey_to_pipeline[hotkey] = name
 
             logger.info(
                 f"Loaded pipeline '{name}': {' -> '.join(stage_names)} "
-                f"(hotkey={hotkey}, enabled={enabled})"
+                f"(hotkeys={hotkeys}, enabled={enabled})"
             )
 
         logger.info("All pipelines loaded and validated successfully")

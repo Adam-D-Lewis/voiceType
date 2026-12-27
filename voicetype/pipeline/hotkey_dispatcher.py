@@ -168,6 +168,7 @@ class HotkeyDispatcher:
         logger.info(f"Registering hotkeys for {len(enabled_pipelines)} pipeline(s)")
 
         for pipeline in enabled_pipelines:
-            self.register_hotkey(pipeline.hotkey)
+            for hotkey in pipeline.hotkeys:
+                self.register_hotkey(hotkey)
 
         logger.info("All hotkeys registered successfully")
