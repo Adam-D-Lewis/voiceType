@@ -8,10 +8,14 @@ from typing import Optional
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from voicetype.held_modifiers import wait_for_modifier_release
 from voicetype.pipeline import Resource
 from voicetype.pipeline.context import PipelineContext
 from voicetype.pipeline.stage_registry import STAGE_REGISTRY, PipelineStage
-from voicetype.pipeline.stages.keyboard_backends import create_keyboard_backend
+from voicetype.pipeline.stages.keyboard_backends import (
+    RemoteKeyboard,
+    create_keyboard_backend,
+)
 
 
 class TypeTextConfig(BaseModel):
@@ -28,6 +32,13 @@ class TypeTextConfig(BaseModel):
         "auto selects based on platform (pynput for X11/Windows/Mac, "
         "eitype for Wayland GNOME/KDE, wtype for Wayland wlroots). "
         "remote types on the device connected to the remote listener.",
+    )
+    modifier_release_delay: float = Field(
+        default=0.1,
+        ge=0,
+        description="Seconds to wait after a hotkey with modifiers (e.g. Ctrl+Alt+Space) "
+        "is released before typing, so held modifiers don't turn the text into "
+        "shortcuts. Only used on Wayland, where the keyboard state can't be read.",
     )
 
 
@@ -52,6 +63,8 @@ class TypeText(PipelineStage[Optional[str], None]):
                        - eitype: Wayland GNOME/KDE with EI support
                        - remote: The device connected to the remote listener
                                  (e.g. a Pico 2 W acting as a USB keyboard)
+    - modifier_release_delay: Seconds after the release of a hotkey with modifiers
+                              before typing (default: 0.1). Wayland only.
     """
 
     required_resources = {Resource.KEYBOARD}
@@ -94,6 +107,17 @@ class TypeText(PipelineStage[Optional[str], None]):
             return
 
         logger.debug(f"Typing text: {input_data}")
+
+        # Held modifiers on this computer don't affect typing on a remote device
+        if not isinstance(self.backend, RemoteKeyboard):
+            wait_for_modifier_release(
+                context.trigger_event,
+                context.cancel_requested,
+                self.cfg.modifier_release_delay,
+            )
+            if context.cancel_requested.is_set():
+                logger.info("Cancelled before typing")
+                return
 
         self.backend.type_text(input_data)
 

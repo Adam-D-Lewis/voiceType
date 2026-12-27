@@ -31,9 +31,15 @@ class HotkeyTriggerEvent(TriggerEvent):
     the key is released. Used for press-and-hold style interactions.
     """
 
-    def __init__(self):
-        """Initialize a new hotkey trigger event."""
+    def __init__(self, hotkey: Optional[str] = None):
+        """Initialize a new hotkey trigger event.
+
+        Args:
+            hotkey: Hotkey string that was pressed (e.g., "<ctrl>+<f12>")
+        """
+        self.hotkey = hotkey
         self.press_time = time.time()
+        self.release_time: Optional[float] = None  # time.monotonic() at release
         self.release_event = threading.Event()
 
     def wait_for_completion(self, timeout: Optional[float] = None) -> bool:
@@ -52,6 +58,7 @@ class HotkeyTriggerEvent(TriggerEvent):
 
         Called by the hotkey manager when the key is released.
         """
+        self.release_time = time.monotonic()
         self.release_event.set()
 
 

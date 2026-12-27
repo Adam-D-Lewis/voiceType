@@ -199,6 +199,10 @@ corrections = [
 
 [stage_configs.TypeText_default]
 stage_class = "TypeText"
+# Wayland only: seconds to wait after a hotkey with modifiers (e.g.
+# "<ctrl>+<alt>+<space>") is released before typing. Raise it if the typed text
+# acts like shortcuts because Ctrl or Alt is still down.
+# modifier_release_delay = 0.1
 
 # Types on the device connected to the remote trigger (see [remote] above)
 # [stage_configs.TypeText_remote]

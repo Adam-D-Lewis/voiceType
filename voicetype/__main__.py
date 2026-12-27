@@ -132,8 +132,13 @@ def unload_stt_model():
     gc.collect()
 
 
-def main():
-    """Main application entry point."""
+def main() -> int:
+    """Main application entry point.
+
+    Returns:
+        Process exit code: 0 after a normal quit, 1 if the app failed, so that
+        service managers can tell the two apart.
+    """
     parser = argparse.ArgumentParser(description="VoiceType application.")
     parser.add_argument(
         "--settings-file",
@@ -167,6 +172,7 @@ def main():
     remote_listener = None
     tray = None
     icon_controller = None
+    exit_code = 0
 
     try:
         # Create app context for tray icon compatibility
@@ -332,10 +338,12 @@ def main():
         logger.info("Shutdown requested via KeyboardInterrupt.")
     except NotImplementedError as e:
         logger.error(f"Initialization failed: {e}")
+        exit_code = 1
     except Exception as e:
         import traceback
 
         logger.error(f"An unexpected error occurred: {e}\n{traceback.format_exc()}")
+        exit_code = 1
     finally:
         logger.info("Shutting down...")
 
@@ -371,6 +379,8 @@ def main():
 
         logger.info("VoiceType application finished.")
 
+    return exit_code
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
