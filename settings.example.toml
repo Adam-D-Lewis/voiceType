@@ -128,6 +128,33 @@ device = "cuda"  # Device for inference: "cuda" (GPU) or "cpu"
 # the model's memory (~1-2 GB VRAM for large models) for the process lifetime.
 # Can also be toggled at runtime from the tray menu.
 keep_loaded = false
+# Words and names to favor, e.g. product or project names (sent to Whisper as
+# hotwords in its prompt)
+# vocabulary = ["voiceType", "Kubernetes", "PostgreSQL"]
+
+# Local transcription with NVIDIA Parakeet on the CPU (offline, no GPU needed).
+# "language" is not used: Parakeet v2 and Unified are English-only, and
+# Parakeet v3 detects the spoken language itself (25 European languages).
+[stage_configs.Transcribe_parakeet]
+stage_class = "Transcribe"
+
+[stage_configs.Transcribe_parakeet.runtime]
+provider = "parakeet"
+# parakeet-tdt-0.6b-v2: English, ~700 MB download, CC-BY-4.0 (default)
+# parakeet-unified-en-0.6b: English, ~700 MB download, NVIDIA Open Model License
+# parakeet-tdt-0.6b-v3: 25 European languages, ~2.5 GB download, CC-BY-4.0
+model = "parakeet-tdt-0.6b-v2"
+# Words and names to favor, most important first (not parakeet-tdt-0.6b-v3)
+# vocabulary = ["voiceType", "Kubernetes", "PostgreSQL"]
+# backend = "vulkan"  # run on a GPU through Vulkan (not parakeet-tdt-0.6b-v3)
+# num_threads = 8  # CPU threads (default: about the number of physical cores, max 8)
+keep_loaded = false  # true keeps the model in RAM between transcriptions
+
+# Fall back to Whisper on the GPU if Parakeet fails to load
+[[stage_configs.Transcribe_parakeet.fallback_runtimes]]
+provider = "local"
+model = "large-v3-turbo"
+device = "cuda"
 
 # Cloud transcription via LiteLLM/OpenAI (requires OPENAI_API_KEY)
 [stage_configs.Transcribe_cloud]
@@ -216,6 +243,10 @@ temperature = 0.3
 name = "default"
 enabled = true
 hotkey = "<pause>"  # Pause/Break key
+# To trigger this same pipeline with either of two buttons, replace hotkey with:
+# hotkeys = ["<pause>", "<f12>"]
+# Local and remote buttons can also share a pipeline (requires [remote] enabled):
+# hotkeys = ["<pause>", "remote:main"]
 stages = [
     "RecordAudio_default",
     "Transcribe_local",
@@ -230,7 +261,7 @@ stages = [
 # hotkey = "<f12>"
 # stages = [
 #     "RecordAudio_default",
-#     "Transcribe_cloud",  # Different transcription provider
+#     "Transcribe_cloud",  # Different transcription provider (or "Transcribe_parakeet")
 #     "TypeText_default",
 # ]
 
@@ -311,6 +342,15 @@ stages = [
 #     - keep_loaded: keep the model resident between transcriptions instead of
 #       reloading it each time (default false). Skips per-press load overhead;
 #       trades ~1-2 GB of held VRAM for large models. Toggleable from the tray.
+#     - vocabulary: words/names to favor (passed to faster-whisper as hotwords)
+#   - "parakeet": Uses NVIDIA Parakeet on the CPU (offline); ignores "language"
+#     - model: "parakeet-tdt-0.6b-v2" (English, default),
+#       "parakeet-unified-en-0.6b" (English, NVIDIA Open Model License) or
+#       "parakeet-tdt-0.6b-v3" (25 European languages, detected automatically)
+#     - vocabulary: words/names to favor, most important first (not v3)
+#     - backend: "cpu" (default) or "vulkan" for a GPU (not v3)
+#     - num_threads: CPU threads (default: about the physical core count, max 8)
+#     - keep_loaded: as for "local"; holds RAM (~1.2 GB Unified, ~2.8 GB v3)
 #   - "litellm": Uses cloud-based transcription (requires OPENAI_API_KEY)
 #     - model: LiteLLM model identifier (e.g., whisper-1, azure/whisper)
 #

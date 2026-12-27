@@ -469,7 +469,15 @@ class TestRemoteSettings:
         config = RemoteConfig(cert_file="~/cert.pem")
         assert config.cert_file == Path.home() / "cert.pem"
 
-    def test_remote_setup_reuses_local_pipeline_stages(self):
+    @pytest.mark.parametrize(
+        "binding",
+        [
+            {"hotkey": "<pause>"},
+            {"hotkeys": ["<pause>", "<f12>"]},
+            {"hotkeys": ["remote:main", "<pause>"]},
+        ],
+    )
+    def test_remote_setup_reuses_local_pipeline_stages(self, binding):
         settings = Settings(
             stage_configs={
                 "Transcribe_local": {"stage_class": "Transcribe"},
@@ -477,10 +485,15 @@ class TestRemoteSettings:
             },
             pipelines=[
                 {
+                    "name": "existing_remote",
+                    "hotkeys": ["remote:one", "remote:two"],
+                    "stages": ["RecordAudio", "TypeText_default"],
+                },
+                {
                     "name": "default",
-                    "hotkey": "<pause>",
+                    **binding,
                     "stages": ["RecordAudio", "Transcribe_local", "TypeText_default"],
-                }
+                },
             ],
         )
         assert _remote_pipeline_stages(settings) == [

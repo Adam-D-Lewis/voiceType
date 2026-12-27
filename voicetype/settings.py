@@ -133,6 +133,31 @@ class Settings(BaseSettings):
     log_key_repeat_debug: bool = False
 
 
+def get_pipeline_hotkeys(config: Dict[str, Any]) -> List[str]:
+    """Read a pipeline's hotkeys, accepting the original single-hotkey format."""
+    name = config.get("name", "<unnamed>")
+    if "hotkeys" in config:
+        if "hotkey" in config:
+            raise ValueError(
+                f"Pipeline '{name}' must specify either 'hotkey' or 'hotkeys', not both"
+            )
+        hotkeys = config["hotkeys"]
+        if not isinstance(hotkeys, list) or not hotkeys:
+            raise ValueError(
+                f"Pipeline '{name}': 'hotkeys' must be a non-empty list of strings"
+            )
+    elif "hotkey" in config:
+        hotkeys = [config["hotkey"]]
+    else:
+        raise ValueError(f"Pipeline '{name}' must specify 'hotkey' or 'hotkeys'")
+
+    if any(not isinstance(hotkey, str) or not hotkey.strip() for hotkey in hotkeys):
+        raise ValueError(f"Pipeline '{name}': each hotkey must be a non-empty string")
+    if len(set(hotkeys)) != len(hotkeys):
+        raise ValueError(f"Pipeline '{name}' contains duplicate hotkeys")
+    return list(hotkeys)
+
+
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     """Deep merge two dictionaries, with override taking precedence."""
     result = base.copy()

@@ -267,8 +267,10 @@ def main() -> int:
             # listener, everything else to the platform listener
             local_hotkeys = {}  # hotkey -> pipeline name
             remote_hotkeys = {}
-            for pipeline_name in enabled_pipelines:
-                hotkey_string = pipeline_manager.pipelines[pipeline_name].hotkey
+            for (
+                hotkey_string,
+                pipeline_name,
+            ) in pipeline_manager.hotkey_to_pipeline.items():
                 hotkeys = (
                     remote_hotkeys if is_remote_hotkey(hotkey_string) else local_hotkeys
                 )

@@ -28,7 +28,7 @@ Pipelines define sequences of stages that process voice input. Each pipeline con
 
 - **name**: Unique identifier for the pipeline
 - **enabled**: Whether the pipeline is active (true/false)
-- **hotkey**: Key combination to trigger the pipeline
+- **hotkey** or **hotkeys**: One key combination, or a list of buttons that each trigger the pipeline
 - **stages**: Ordered list of processing stages
 
 ### Example Pipeline
@@ -38,17 +38,7 @@ Pipelines define sequences of stages that process voice input. Each pipeline con
 name = "default"
 enabled = true
 hotkey = "<pause>"
-
-[[pipelines.stages]]
-func = "record_audio"
-
-[[pipelines.stages]]
-func = "transcribe"
-provider = "local"
-minimum_duration = 0.25
-
-[[pipelines.stages]]
-func = "type_text"
+stages = ["RecordAudio", "Transcribe", "CorrectTypos", "TypeText"]
 ```
 
 ## Available Stages
@@ -70,7 +60,8 @@ Converts recorded audio to text using speech recognition.
 
 **Parameters:**
 - `provider` (string): Transcription provider
-  - `"local"`: Uses faster-whisper for local transcription (default, offline)
+  - `"local"`: Uses faster-whisper for local transcription (default, offline). Accepts a `vocabulary` list of words to favor, passed to Whisper as hotwords
+  - `"parakeet"`: Uses NVIDIA Parakeet on the CPU (offline, no GPU needed). `model` is `"parakeet-tdt-0.6b-v2"` (English, the default), `"parakeet-unified-en-0.6b"` (English, under the NVIDIA Open Model License) or `"parakeet-tdt-0.6b-v3"` (25 European languages, detected automatically). v2 and Unified run on transcribe-cpp and accept a `vocabulary` list of words to favor; v3 runs on onnx-asr
   - `"litellm"`: Uses cloud-based transcription (requires API key)
 - `minimum_duration` (float): Minimum audio duration in seconds to process (default: 0.25)
 
@@ -97,7 +88,29 @@ Hotkeys can be:
 - **With modifiers**: `<ctrl>+<alt>+p`, `<shift>+<f1>`, etc.
 - **Regular keys**: `a`, `b`, `1`, `2`, etc.
 
-**Note:** The current implementation supports one active hotkey at a time (the first enabled pipeline's hotkey).
+### Multiple Buttons for One Pipeline
+
+Use `hotkeys` to let either button activate the same pipeline:
+
+```toml
+[[pipelines]]
+name = "default"
+enabled = true
+hotkeys = ["<pause>", "<f12>"]
+stages = ["RecordAudio", "Transcribe", "CorrectTypos", "TypeText"]
+```
+
+Hold either button to record, then release that button to finish. Both buttons use
+the same stages and output destination. Releases are tracked separately for each
+button.
+
+You can also combine a keyboard hotkey with a remote button:
+`hotkeys = ["<pause>", "remote:main"]`. Remote buttons require `enabled = true`
+under `[remote]`; see [the Pico setup guide](../contrib/pico2w/README.md).
+
+Use either `hotkey` or `hotkeys` in each pipeline. Existing `hotkey = "<pause>"`
+configurations still work. The list must contain at least one non-empty string,
+with no duplicates. Each hotkey can belong to only one enabled pipeline.
 
 ## Multiple Pipelines
 
