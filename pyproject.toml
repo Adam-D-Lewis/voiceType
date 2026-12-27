@@ -91,6 +91,9 @@ default.extend-words = { gir = "gir", datas = "datas" }  # datas: PyInstaller's 
 channels = ["conda-forge", "nvidia"]
 platforms = ["linux-64", "win-64", "osx-64"]
 
+[tool.pixi.system-requirements]
+libc = { family = "glibc", version = "2.34" }  # eitype's wheels need it on Linux
+
 [tool.pixi.dependencies]
 # conda-forge dependencies
 python = ">=3.11, <3.14"  # some deps didn't support 3.14 yet, but otherwise we should be good to go
@@ -150,7 +153,7 @@ alsa-plugins = "*"  # lets PortAudio record through PulseAudio/PipeWire
 
 [tool.pixi.target.linux-64.pypi-dependencies]
 dbus-next = ">=0.2.3"  # Wayland GlobalShortcuts portal support
-eitype = ">=0.2.2"  # >=0.2.2 carries the Send+Sync fix (safe to type from the pipeline thread pool)
+eitype = ">=0.2.3"  # >=0.2.3 bundles a libxkbcommon that has the symbols it needs
 # the following dependencies come from vendoring in pynput
 evdev = ">=1.3"
 python-xlib = ">=0.17"
