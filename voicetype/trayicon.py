@@ -28,6 +28,7 @@ from voicetype.assets.imgs import YELLOW_BG_MIC
 from voicetype.settings import FileOpenerConfig
 from voicetype.state import State
 from voicetype.utils import get_app_data_dir
+from voicetype.version import get_version_text
 
 
 def _open_file(path, config: FileOpenerConfig) -> None:
@@ -305,7 +306,8 @@ def _build_menu(ctx: AppContext, icon: pystray.Icon) -> Menu:
                     exc_info=True,
                 )
 
-    # Add Restart and Quit at the end
+    # Add the version, Restart and Quit at the end
+    menu_items.append(Item(get_version_text(), None, enabled=False))
     menu_items.append(Item("Restart", _restart))
     menu_items.append(Item("Quit", _quit))
 

@@ -28,6 +28,7 @@ from voicetype.telemetry import (
 )
 from voicetype.trayicon import TrayIconController, _build_menu, create_tray
 from voicetype.utils import get_app_data_dir, play_sound, type_text
+from voicetype.version import get_version_text
 
 HERE = Path(__file__).resolve().parent
 
@@ -145,7 +146,15 @@ def main() -> int:
         type=Path,
         help="Path to the settings TOML file.",
     )
+    parser.add_argument(
+        "--version", action="store_true", help="Print the version and exit."
+    )
     args = parser.parse_args()
+
+    version = get_version_text()
+    if args.version:
+        print(version)
+        return 0
 
     settings = load_settings(args.settings_file)
 
@@ -163,7 +172,7 @@ def main() -> int:
         rotation_max_size_mb=settings.telemetry.rotation_max_size_mb,
     )
 
-    logger.info("Starting VoiceType application...")
+    logger.info(f"Starting {version}")
 
     # Initialize managers
     pipeline_manager = None
