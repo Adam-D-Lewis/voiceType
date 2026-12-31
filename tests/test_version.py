@@ -38,6 +38,11 @@ def commit(repo, text):
 
 
 @pytest.fixture(autouse=True)
+def cleanup_sounddevice():
+    """Replace the one in conftest.py, which restarts PortAudio: no sound is used here."""
+
+
+@pytest.fixture(autouse=True)
 def installed(monkeypatch, tmp_path):
     """Pretend VoiceType is installed in tmp_path, which isn't a git checkout."""
     monkeypatch.setattr(version, "REPO", tmp_path)
