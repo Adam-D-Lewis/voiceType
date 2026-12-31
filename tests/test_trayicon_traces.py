@@ -31,8 +31,8 @@ def test_traces_menu_item_appears_when_telemetry_enabled():
     assert "Open Traces" in menu_labels
     # Verify menu structure
     assert (
-        len(menu_labels) == 6
-    )  # Enable/Disable, Open Settings, Open Logs, Open Traces, Restart, Quit
+        len(menu_labels) == 7
+    )  # Enable/Disable, Open Settings, Open Logs, Open Traces, version, Restart, Quit
 
 
 def test_traces_menu_item_absent_when_telemetry_disabled():
@@ -58,8 +58,8 @@ def test_traces_menu_item_absent_when_telemetry_disabled():
     assert "Open Traces" not in menu_labels
     # Verify menu structure
     assert (
-        len(menu_labels) == 5
-    )  # Enable/Disable, Open Settings, Open Logs, Restart, Quit
+        len(menu_labels) == 6
+    )  # Enable/Disable, Open Settings, Open Logs, version, Restart, Quit
 
 
 def test_traces_menu_item_absent_when_no_telemetry_field():
@@ -83,5 +83,5 @@ def test_traces_menu_item_absent_when_no_telemetry_field():
     assert "Open Traces" not in menu_labels
     # Verify menu structure
     assert (
-        len(menu_labels) == 5
-    )  # Enable/Disable, Open Settings, Open Logs, Restart, Quit
+        len(menu_labels) == 6
+    )  # Enable/Disable, Open Settings, Open Logs, version, Restart, Quit
