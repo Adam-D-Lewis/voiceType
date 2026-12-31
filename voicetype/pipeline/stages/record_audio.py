@@ -15,13 +15,20 @@ from typing import Any, Literal, Optional
 from uuid import uuid4
 
 import numpy as np
-import sounddevice as sd
 import soundfile as sf
 from loguru import logger
 from pydantic import BaseModel, Field
 
 from voicetype.pipeline.context import PipelineContext
 from voicetype.pipeline.stage_registry import STAGE_REGISTRY, PipelineStage
+from voicetype.portaudio import PORTAUDIO_HELP
+
+try:
+    import sounddevice as sd
+except OSError as e:  # PortAudio is missing or can't be loaded
+    if sys.platform != "linux":
+        raise
+    raise OSError(f"{e}\n\n{PORTAUDIO_HELP}") from None
 
 # Audio processing constants
 MIN_RMS_RANGE = 0.001  # Minimum RMS range to avoid division by zero

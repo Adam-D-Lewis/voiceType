@@ -148,8 +148,10 @@ pyobjc-framework-Quartz = ">=8.0"
 
 [tool.pixi.target.linux-64.dependencies]
 libxkbcommon = "*"  # Required for eitype build
-portaudio = "*"  # sounddevice needs it for recording
-alsa-plugins = "*"  # lets PortAudio record through PulseAudio/PipeWire
+# Don't add portaudio or alsa-lib here: sounddevice should use the system's PortAudio.
+# Conda's ALSA has no PipeWire plugin, so its "default" device doesn't open on most
+# desktops, and PortAudio then records from the first sound card instead of the
+# system's default microphone.
 
 [tool.pixi.target.linux-64.pypi-dependencies]
 dbus-next = ">=0.2.3"  # Wayland GlobalShortcuts portal support

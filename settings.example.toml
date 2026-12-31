@@ -113,6 +113,7 @@ rotation_max_size_mb = 10  # Rotate when file reaches this size in MB (default: 
 [stage_configs.RecordAudio_default]
 stage_class = "RecordAudio"
 minimum_duration = 0.25  # Minimum audio duration in seconds
+# device_name = "USB"  # Part of a microphone's name (default: the system's default microphone)
 
 # Local transcription with faster-whisper (offline, no API key needed)
 [stage_configs.Transcribe_local]

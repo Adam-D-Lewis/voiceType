@@ -16,6 +16,10 @@
 - Python 3.11+
 - `pip` (Python package installer)
 - For Linux installation: `systemd` (common in most modern Linux distributions).
+- On Linux, your distribution's PortAudio library, which VoiceType uses to record (Pixi environments need it too):
+  - Debian/Ubuntu: `sudo apt install libportaudio2`
+  - Fedora: `sudo dnf install portaudio`
+  - Arch: `sudo pacman -S portaudio`
 - An OpenAI API Key (if using OpenAI for transcription).
 
 ## Installation

@@ -47,7 +47,8 @@ stages = ["RecordAudio", "Transcribe", "CorrectTypos", "TypeText"]
 
 Records audio while the hotkey is held down.
 
-**Parameters:** None
+**Parameters:**
+- `device_name` (string): Record from the first input device whose name contains this text. When it isn't set, VoiceType records from the system's default microphone
 
 **Input:** None
 **Output:** Audio file (automatically cleaned up)
