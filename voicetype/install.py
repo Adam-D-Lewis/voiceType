@@ -4,7 +4,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from ctypes.util import find_library
 from pathlib import Path
+
+from voicetype.portaudio import PORTAUDIO_HELP
 
 # Application ID in reverse-DNS format (required for XDG Portal GlobalShortcuts on GNOME)
 APP_ID = "io.github.voicetype.VoiceType"
@@ -153,6 +156,14 @@ def install_service():
     if sys.platform != "linux":
         print(
             "This installation is for Linux systems with systemd only.", file=sys.stderr
+        )
+        sys.exit(1)
+
+    if find_library("portaudio") is None:
+        print(
+            f"PortAudio isn't installed. {PORTAUDIO_HELP}\n\n"
+            "Then run 'voicetype install' again.",
+            file=sys.stderr,
         )
         sys.exit(1)
 
