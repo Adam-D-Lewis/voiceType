@@ -197,6 +197,14 @@ corrections = [
     # ['\b(um|uh)\b,? *', "", "regex=true"],  # strip filler words
 ]
 
+# Optional: remove a final "..." or "…" when you stop dictating mid-sentence.
+# To enable it, uncomment "StripTrailingEllipsis" in the pipeline below.
+[stage_configs.StripTrailingEllipsis]
+stage_class = "CorrectTypos"
+corrections = [
+    ['(?<![.…])(?:\.{3,}|…+)(?=\s*\Z)', "", "regex=true"],
+]
+
 [stage_configs.TypeText_default]
 stage_class = "TypeText"
 # Wayland only: seconds to wait after a hotkey with modifiers (e.g.
@@ -251,6 +259,7 @@ stages = [
     "RecordAudio_default",
     "Transcribe_local",
     "CorrectTypos_default",
+    # "StripTrailingEllipsis",
     "TypeText_default",
 ]
 

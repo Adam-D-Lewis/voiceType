@@ -1,5 +1,8 @@
 """Unit tests for CorrectTypos pipeline stage."""
 
+import tomllib
+from pathlib import Path
+
 import pytest
 
 from voicetype.pipeline import PipelineContext
@@ -264,6 +267,29 @@ class TestCorrectTypos:
         # The typo "whole_work_only" is ignored, so whole_word_only stays True
         result = stage.execute("test testing", context)
         assert result == "exam testing"  # Only whole word matched, not "testing"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("keep typing...", "keep typing"),
+            ("keep typing…", "keep typing"),
+            ("wait... then go…… ", "wait... then go "),
+            ("one… two...", "one… two"),
+            ("end.", "end."),
+            ("version 1.2", "version 1.2"),
+            ("...", ""),
+            (None, None),
+        ],
+    )
+    def test_optional_trailing_ellipsis_stage(self, text, expected):
+        """Run the actual sample rule so TOML escaping and opt-in behavior are tested."""
+        with (Path(__file__).parents[1] / "settings.example.toml").open("rb") as f:
+            settings = tomllib.load(f)
+
+        assert "StripTrailingEllipsis" not in settings["pipelines"][0]["stages"]
+        config = settings["stage_configs"]["StripTrailingEllipsis"]
+        assert config.pop("stage_class") == "CorrectTypos"
+        assert CorrectTypos(config).execute(text, create_test_context()) == expected
 
     def test_regex_correction(self):
         """Test that regex=true treats the typo as a regular expression."""
