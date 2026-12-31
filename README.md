@@ -21,6 +21,7 @@
   - Fedora: `sudo dnf install portaudio`
   - Arch: `sudo pacman -S portaudio`
 - An OpenAI API Key (if using OpenAI for transcription).
+- FFmpeg (optional, only for transcription through LiteLLM): converts recordings when `audio_format` is set to MP3 or WebM, or when a WAV is too big to upload (about 25 MB, or 4 to 5 minutes).
 
 ## Installation
 
